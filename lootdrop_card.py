@@ -348,7 +348,7 @@ ANIMAL_SPECIES = tuple(s for s in _OBJECTS if s not in _LOCKED_SPECIES)
 _OBJECT_DISPLAY_NAMES = dict(_OBJECTS)
 
 _ASSET_DIR = os.path.normpath(
-    os.path.join(os.path.dirname(__file__), "..", "assets", "objects")
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "objects")
 )
 
 # Lazy {species_slug: [path, ...]} index. Rescan whenever a render is requested
@@ -728,7 +728,7 @@ if __name__ == "__main__":
         ("Mythic",    (255, 50, 200),     9_000_000),
         ("Divine",    (255, 240, 200),  120_000_000),
     ]
-    out_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "samples")
+    out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "samples")
     os.makedirs(out_dir, exist_ok=True)
     for rarity, rgb, coins in samples:
         if rarity == "Divine":
