@@ -8,7 +8,7 @@ import time
 
 import economy
 from economy import (HOUSE_HEIST_MIN_PCT, HOUSE_HEIST_MAX_PCT, CREW_BOX_MAX_PCT,
-                     BANK_RAID_MIN_PCT, BANK_RAID_MAX_PCT)
+                     BANK_RAID_MIN_PCT, BANK_RAID_MAX_PCT, scale)
 from game_common import format_coins, fill
 
 logger = logging.getLogger(__name__)
@@ -830,7 +830,7 @@ class CrewHeist(commands.Cog):
                 # Re-read right before moving money — the buildup takes a few seconds.
                 stash = economy.get_coins(guild_id, source_id)
                 success_pool = SUCCESS_MESSAGES
-            loot = max(0, int(stash * steal_pct))
+            loot = max(0, scale(stash, steal_pct))
             share = loot // n
             paid_lines = []
             if share > 0:
@@ -905,7 +905,7 @@ class CrewHeist(commands.Cog):
                     if lobby.is_house:
                         wealth = economy.get_wealth(guild_id, m.id)
                         bail = min(HOUSE_BAIL_CAP,
-                                   max(BAIL_AMOUNT, int(wealth * HOUSE_BAIL_WALLET_PCT)))
+                                   max(BAIL_AMOUNT, scale(wealth, HOUSE_BAIL_WALLET_PCT)))
                     else:
                         bail = BAIL_AMOUNT
                     economy.jail_user(
@@ -998,7 +998,7 @@ class CrewHeist(commands.Cog):
             take_pct = random.uniform(lo, hi)
             # Re-read right before moving money — the buildup takes a few seconds.
             banked = economy.bank_balance(guild_id, account.id)
-            loot = max(0, int(banked * take_pct))
+            loot = max(0, scale(banked, take_pct))
             share = loot // n
             body = None
             if share > 0:
@@ -1034,7 +1034,7 @@ class CrewHeist(commands.Cog):
                 continue
             seconds = random.randint(jail_lo, jail_hi)
             wealth = economy.get_wealth(guild_id, m.id)
-            bail = min(HOUSE_BAIL_CAP, max(BAIL_AMOUNT, int(wealth * HOUSE_BAIL_WALLET_PCT)))
+            bail = min(HOUSE_BAIL_CAP, max(BAIL_AMOUNT, scale(wealth, HOUSE_BAIL_WALLET_PCT)))
             economy.jail_user(
                 guild_id, m.id, seconds,
                 reason=f"Crew job on {account.display_name}'s safe-deposit box went sideways ({a['label']})",
@@ -1043,7 +1043,7 @@ class CrewHeist(commands.Cog):
             line = (fill(random.choice(BOX_CAUGHT_LINES[approach]), member=m.mention) +
                     f" {self._stretch(seconds)} in casino jail (bail {format_coins(bail)}).")
             if a["fine_pct"] > 0:
-                fined = economy.fine_user_wealth(guild_id, m.id, int(wealth * a["fine_pct"]))
+                fined = economy.fine_user_wealth(guild_id, m.id, scale(wealth, a["fine_pct"]))
                 if fined > 0:
                     line += f" Counter-hacked for **{format_coins(fined)}** coins."
             lines.append(line)

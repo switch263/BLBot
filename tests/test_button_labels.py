@@ -38,7 +38,7 @@ def test_button_label_clamps():
 
 @pytest.mark.parametrize("n, shown", [
     (1_234_567, "1,234,567"), (-1_500, "-1,500"), (10**27, f"{10**27:,}"),
-    (10**60, "1e60"), (12345 * 10**40, "1.234e44"), (MAX_AMOUNT, "9.999e299"),
+    (10**60, "1e60"), (12345 * 10**40, "1.234e44"), (MAX_AMOUNT, "9.999e601"),
 ])
 def test_format_coins_full_until_it_would_hog_the_message(n, shown):
     from game_common import format_coins
@@ -94,7 +94,7 @@ def test_wallet_shows_every_digit_under_the_headline():
     from game_common import format_coins_exact
     assert format_coins_exact(1500) == "**1,500**"
     exact = format_coins_exact(MAX_AMOUNT)
-    assert exact.startswith("**9.999e299**\n") and f"{MAX_AMOUNT:,}" in exact
+    assert exact.startswith("**9.999e601**\n") and f"{MAX_AMOUNT:,}" in exact
     assert len(exact) <= 1024  # embed field value cap
 
 

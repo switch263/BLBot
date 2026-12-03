@@ -9,6 +9,7 @@ import logging
 import random
 from datetime import datetime
 from config import DATA_DIR
+from amount import scale  # noqa: F401  (re-exported: THE float-free money multiply)
 
 logger = logging.getLogger(__name__)
 
@@ -49,17 +50,17 @@ STARTING_COINS = 100
 # TEXT money column coerces to REAL and silently corrupts the row; a bare
 # comparison sorts as text. money_* functions or Python, always.
 #
-# MAX_COINS still exists, but only as a sanity guard: 1e300. That is as high
-# as the COGS can go, not the storage — games compute payouts as
-# int(bet * mult) and drain cuts as random.uniform() * pot, which convert the
-# amount to a float and raise past ~1.8e308. A guard at 1e300 leaves room for
-# a 10x multiplier on a maxed bet. Raising it past that means sweeping every
-# cog's money math onto an integer helper and every display onto a compact
-# formatter (a 300-digit number is already 400 characters with separators).
+# MAX_COINS still exists, but only as a sanity guard: 1e602. Money math must
+# never touch a float — an int past ~1.8e308 raises OverflowError the moment
+# it meets one, so `int(bet * mult)` and `random.uniform() * pot` are banned
+# on coin amounts. Use amount.scale(amount, factor) (re-exported here and in
+# game_common), which multiplies in Decimal. Displays go through
+# game_common.format_coins, which switches to scientific notation long before
+# a 602-digit figure (~800 characters with separators) could flood a message.
 # Credits saturate at the guard and two-sided moves clamp to the receiver's
 # headroom() first, exactly as before, so nothing is destroyed mid-transfer.
-MAX_COINS = 10**300 - 1   # the float-math limit of the cogs, not of storage
-MAX_COINS_LABEL = "10^300"  # for messages; the digits are unreadable
+MAX_COINS = 10**602 - 1   # a sanity guard, not a storage limit
+MAX_COINS_LABEL = "10^602"  # for messages; the digits are unreadable
 _SQLITE_MAX_INT = 2**63 - 1  # int64 max: past this, values travel as text
 _SQLITE_MIN_INT = -2**63
 
@@ -1018,9 +1019,9 @@ _MAX_INTEREST_YEARS = 50.0
 # float growth factor carries ~16 significant digits, so on a 30-digit balance
 # its rounding error alone is worth ~1e14 coins per read — the "only advance
 # the clock once a whole coin accrued" rule can't absorb that, and every read
-# would mint a fortune. With 350 digits the interest is exact to the coin at
+# would mint a fortune. With 1300 digits the interest is exact to the coin at
 # any balance the guard allows, and the balance itself never touches a float.
-_GROW_CTX = Context(prec=350)
+_GROW_CTX = Context(prec=1300)
 
 
 def _grow(balance: int, apr: float, years: float) -> int:
@@ -1173,7 +1174,7 @@ def _memorial_house_tithe(conn: sqlite3.Connection, guild_id: int, amount: int) 
 
     Used by transfer_to_house (the loss side) and casino_payout (the win side)
     so the house funds the offering and players are never shortchanged."""
-    tithe = int(amount * MEMORIAL_TITHE_PCT)
+    tithe = scale(amount, MEMORIAL_TITHE_PCT)
     if tithe <= 0:
         return 0
     house_id = get_house_id()
@@ -1215,7 +1216,7 @@ def memorial_tithe(guild_id: int, amount: int) -> int:
     offering, it just wasn't otherwise a party to that game's money flow.
     Best-effort: tithes only what the house on-hand can cover. Call once per
     game outcome with the win or loss amount. Returns the coins tithed."""
-    tithe = int(amount * MEMORIAL_TITHE_PCT)
+    tithe = scale(amount, MEMORIAL_TITHE_PCT)
     if tithe <= 0:
         return 0
     try:
@@ -1246,7 +1247,7 @@ def transfer_to_house(guild_id: int, user_id: int, amount: int, is_bet: bool = T
     Unlike transfer_coins this does NOT refuse when the house on-hand is at
     MAX_COINS — refusing would make every game unplayable. The credit saturates
     instead, so a stake collected into a maxed-out house is simply burned. That
-    only bites at 1e300 coins on hand, and burning is the safe direction
+    only bites at 1e602 coins on hand, and burning is the safe direction
     to fail.
 
     A BET from a house shareholder is refused outright (`shareholder`) — they
@@ -1871,7 +1872,7 @@ def cover_house_shortfall(guild_id: int, winner_id: int, shortfall: int) -> dict
             seized = 0
             accounts = 0
             for uid, bal in balances:
-                take = bal if pct >= 1.0 else int(bal * pct)
+                take = bal if pct >= 1.0 else scale(bal, pct)
                 if take <= 0:
                     continue
                 conn.execute(
@@ -2412,7 +2413,7 @@ def _skim_boxes(conn: sqlite3.Connection, guild_id: int, pct: float,
         if uid in exclude or is_memorial(uid):
             continue
         balance = _accrue_bank_interest(conn, guild_id, uid)
-        take = clamp_amount(balance * pct)
+        take = clamp_amount(scale(balance, pct))
         if take <= 0:
             continue
         conn.execute(
@@ -2878,7 +2879,7 @@ def bank_heist(guild_id: int, victim_id: int, thief_id: int, pct: float) -> dict
     try:
         with _tx("bank_heist") as conn:
             banked = _accrue_bank_interest(conn, guild_id, victim_id)
-            steal = clamp_amount(int(banked * pct))
+            steal = clamp_amount(scale(banked, pct))
             if banked <= 0 or steal <= 0:
                 raise _Abort({"ok": False, "error": "empty"})
             conn.execute(
@@ -3113,7 +3114,7 @@ def settle_house_dividends(guild_id: int) -> dict:
             if gain <= 0:
                 return {**empty, "shares": outstanding, "high_water": mark}
 
-            pool = int(gain * HOUSE_PROFIT_SHARE_PCT)
+            pool = scale(gain, HOUSE_PROFIT_SHARE_PCT)
             house_id = get_house_id()
             on_hand_row = conn.execute(
                 "SELECT coins FROM wallets WHERE guild_id = ? AND user_id = ?",

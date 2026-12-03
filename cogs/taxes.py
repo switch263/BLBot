@@ -35,7 +35,7 @@ from discord import app_commands
 
 import economy
 from config import ADMIN_CHANNEL_ID
-from game_common import format_coins
+from game_common import format_coins, scale
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +156,7 @@ class Taxes(commands.Cog):
             base = net if base is None else int(base)
             economy.kv_set(guild.id, uid, _NS, "net_base", net)  # roll forward
             winnings = net - base
-            owed = int(winnings * economy.WINNINGS_TAX_PCT) if winnings > 0 else 0
+            owed = scale(winnings, economy.WINNINGS_TAX_PCT) if winnings > 0 else 0
             # The prestigious pay more for everything — surcharge the bill so the
             # stored `owed` and every notice/seizure derived from it reflect it.
             owed = economy.prestige_surcharge(guild.id, uid, owed)
@@ -233,7 +233,7 @@ class Taxes(commands.Cog):
             penalty_pct = economy.TAX_PENALTY_PCT_2 if repeat else economy.TAX_PENALTY_PCT_1
 
             coins = economy.get_coins(guild.id, uid)
-            target = owed + int(coins * penalty_pct)   # bill + wallet penalty
+            target = owed + scale(coins, penalty_pct)   # bill + wallet penalty
             seized = self._seize(guild.id, uid, target)  # wallet first, then bank
 
             economy.jail_user(
@@ -282,7 +282,7 @@ class Taxes(commands.Cog):
                 continue
             if total <= economy.WEALTH_TAX_THRESHOLD:
                 continue
-            bill = int(total * economy.WEALTH_TAX_PCT)
+            bill = scale(total, economy.WEALTH_TAX_PCT)
             # Prestige surcharge: the prestigious pay more. Applied before seize
             # so the announced `seized` reflects the surcharged figure.
             bill = economy.prestige_surcharge(guild.id, uid, bill)

@@ -39,10 +39,12 @@ module only names the key and describes the deal.
 Pure data module — no Discord, no DB (same contract as items.py).
 """
 
+from fractions import Fraction
+
 # The coin guard, mirrored from economy.MAX_COINS (a test pins them equal).
 # Duplicated rather than imported so this module stays pure. Escalated prices
 # clamp here: nothing may cost more than a wallet can physically hold.
-MAX_PRICE = 10**300 - 1  # mirrors economy.MAX_COINS; a test pins them equal
+MAX_PRICE = 10**602 - 1  # mirrors economy.MAX_COINS; a test pins them equal
 
 # The wealth the tier ladder is sized against — the top tier unlocks at a
 # real fraction of this, and the priciest base entry is a real fraction of
@@ -571,10 +573,11 @@ def price_for(key: str, owned: int = 0) -> int:
     Repeat purchases escalate geometrically (ESCALATION per copy) and clamp at
     MAX_PRICE — nothing may cost more than a wallet can physically hold."""
     entry = SPLURGES[key]
-    try:
-        price = int(entry["price"] * (ESCALATION ** max(0, owned)))
-    except OverflowError:  # 1.6 ** ~1,500 copies is past float range
-        price = MAX_PRICE
+    # Exact integer math: a float 1.6 ** owned overflows near 1,500 copies,
+    # far below the ceiling. Past ~3,000 copies even a 1-coin base clears
+    # MAX_PRICE, so capping the exponent there keeps the power cheap.
+    growth = Fraction(str(ESCALATION)) ** min(max(0, owned), 3000)
+    price = int(entry["price"] * growth)
     return min(max(price, entry["price"]), MAX_PRICE)
 
 

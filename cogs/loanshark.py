@@ -52,7 +52,7 @@ import economy
 from economy import (
     kv_get, kv_set, kv_delete,
     refund_from_house, transfer_to_house, bank_seize_to_house,
-    get_coins, jail_user, jail_remaining, is_memorial,
+    get_coins, jail_user, jail_remaining, is_memorial, scale,
 )
 from amount import parse_amount, amount_error
 from game_common import format_coins, fill
@@ -144,7 +144,7 @@ def collection_demand(owed: int, wealth: int, stage: int) -> int:
     if stage >= FINAL_STAGE:
         return max(owed, wealth)
     pct = wealth_cut_pct(wealth) * STAGE_CUT_MULT.get(stage, 1.0)
-    return max(owed, min(wealth, owed + int(wealth * pct)))
+    return max(owed, min(wealth, owed + scale(wealth, pct)))
 
 
 def stage_for(now: float, due_ts: float) -> int:

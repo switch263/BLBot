@@ -7,6 +7,7 @@ import time
 import asyncio
 import economy
 from amount import format_compact
+from economy import scale
 from game_common import button_label, format_coins, fill
 
 logger = logging.getLogger(__name__)
@@ -385,7 +386,7 @@ def bank_heist_cost(wealth: int) -> int:
     of the thief's own wealth (wallet + bank), integer floor. == wealth // 10 at
     the default 10%. Pure — the economics live here so they can be tested without
     a Discord client."""
-    return int(wealth * BANK_HEIST_COST_PCT)
+    return scale(wealth, BANK_HEIST_COST_PCT)
 
 
 def bank_heist_steal_bounds() -> tuple[float, float]:
@@ -689,7 +690,7 @@ class RansomView(discord.ui.View):
         else:
             notes.append(f"-# 🏦 Straight out of {self.victim.display_name}'s bank account.")
         if self.accomplice is not None and got > 0:
-            cut = max(1, int(got * random.uniform(ACCOMPLICE_CUT_MIN, ACCOMPLICE_CUT_MAX)))
+            cut = max(1, scale(got, random.uniform(ACCOMPLICE_CUT_MIN, ACCOMPLICE_CUT_MAX)))
             moved = economy.transfer_coins(self.guild_id, self.thief.id, self.accomplice.id, cut)
             if moved.get("ok"):
                 notes.append(
@@ -707,7 +708,7 @@ class RansomView(discord.ui.View):
         """The job collapses: the thief is jailed and the crew eats a fine."""
         seconds = random.randint(RANSOM_JAIL_MIN_SECONDS, RANSOM_JAIL_MAX_SECONDS)
         wealth = economy.get_wealth(self.guild_id, self.thief.id)
-        bail = max(500, int(wealth * RANSOM_BAIL_PCT))
+        bail = max(500, scale(wealth, RANSOM_BAIL_PCT))
         economy.jail_user(
             self.guild_id, self.thief.id, seconds,
             reason="Kidnapping and attempted extortion",
@@ -721,7 +722,7 @@ class RansomView(discord.ui.View):
         )
         if self.accomplice is not None:
             fine_pct = random.uniform(FINE_MIN_PCT, FINE_MAX_PCT)
-            fine = max(1, int(economy.get_wealth(self.guild_id, self.accomplice.id) * fine_pct))
+            fine = max(1, scale(economy.get_wealth(self.guild_id, self.accomplice.id), fine_pct))
             collected = economy.fine_user_wealth(self.guild_id, self.accomplice.id, fine)
             body += (
                 f"\n-# 🤝 {self.accomplice.display_name} was driving and got hit with a "
@@ -961,9 +962,9 @@ class Heist(commands.Cog):
         economy."""
         mult = self._bail_multiplier(offenses)
         pct = random.uniform(BAIL_PCT_MIN, BAIL_PCT_MAX)
-        rolled = int(wealth * pct * mult)
+        rolled = scale(wealth, pct * mult)
         effective_cap = int(BAIL_HARD_CAP_BASE * mult)
-        econ_cap = int(economy.get_total_economy(guild_id) * BAIL_ECONOMY_CAP_PCT)
+        econ_cap = scale(economy.get_total_economy(guild_id), BAIL_ECONOMY_CAP_PCT)
         if econ_cap > 0:
             effective_cap = min(effective_cap, econ_cap)
         return max(1, min(rolled, effective_cap))
@@ -1010,7 +1011,7 @@ class Heist(commands.Cog):
                 lines.append(BOT_BOTH_HEADER)
             if outcome in ("vault", "both"):
                 heist_pct = random.uniform(HOUSE_HEIST_MIN_PCT, HOUSE_HEIST_MAX_PCT)
-                loot = int(victim_coins * heist_pct)
+                loot = scale(victim_coins, heist_pct)
                 if loot > 0:
                     economy.transfer_coins(guild_id, victim.id, thief.id, loot)
                 lines.append(fill(random.choice(BOT_SUCCESS_MESSAGES),
@@ -1162,7 +1163,7 @@ class Heist(commands.Cog):
 
         # Botched: the cover charge is already spent; the thief catches a sentence.
         seconds = random.randint(BANK_HEIST_JAIL_MIN_SECONDS, BANK_HEIST_JAIL_MAX_SECONDS)
-        bail = max(500, int(economy.get_wealth(guild_id, thief.id) * BANK_HEIST_BAIL_PCT))
+        bail = max(500, scale(economy.get_wealth(guild_id, thief.id), BANK_HEIST_BAIL_PCT))
         economy.jail_user(
             guild_id, thief.id, seconds,
             reason="Attempted bank vault robbery",
@@ -1296,8 +1297,8 @@ class Heist(commands.Cog):
             if accomplice is not None:
                 self._set_cooldown(guild_id, accomplice.id)
             pct = random.uniform(economy.RANSOM_MIN_PCT, economy.RANSOM_MAX_PCT)
-            demand = max(1, int(victim_bank * pct))
-            payup = max(1, int(demand * RANSOM_PAYUP_DISCOUNT))
+            demand = max(1, scale(victim_bank, pct))
+            payup = max(1, scale(demand, RANSOM_PAYUP_DISCOUNT))
             ransom_buildup = [fill(line, thief=thief.mention, victim=victim.display_name)
                               for line in RANSOM_BUILDUP]
             deadline = int(time.time()) + RANSOM_TIMEOUT
@@ -1330,7 +1331,7 @@ class Heist(commands.Cog):
         if success:
             # Calculate stolen amount
             steal_pct = random.uniform(STEAL_MIN_PCT, STEAL_MAX_PCT)
-            stolen = max(1, int(victim_coins * steal_pct))
+            stolen = max(1, scale(victim_coins, steal_pct))
 
             economy.transfer_coins(guild_id, victim.id, thief.id, stolen)
             # Stamp the victim's most recent robbery loss so a heist-insurance
@@ -1341,7 +1342,7 @@ class Heist(commands.Cog):
             if is_duo:
                 # Accomplice gets a cut
                 cut_pct = random.uniform(ACCOMPLICE_CUT_MIN, ACCOMPLICE_CUT_MAX)
-                cut = max(1, int(stolen * cut_pct))
+                cut = max(1, scale(stolen, cut_pct))
                 economy.transfer_coins(guild_id, thief.id, accomplice.id, cut)
                 thief_take = stolen - cut
 
@@ -1358,13 +1359,13 @@ class Heist(commands.Cog):
             # Fine is a cut of total wealth (wallet + bank) and collection
             # falls through wallet → bank, so a banked stack pays full freight.
             fine_pct = random.uniform(FINE_MIN_PCT, FINE_MAX_PCT)
-            fine = max(1, int(economy.get_wealth(guild_id, thief.id) * fine_pct))
+            fine = max(1, scale(economy.get_wealth(guild_id, thief.id), fine_pct))
 
             economy.fine_user_wealth(guild_id, thief.id, fine)
 
             if is_duo:
                 accomplice_wealth = economy.get_wealth(guild_id, accomplice.id)
-                accomplice_fine = max(1, int(accomplice_wealth * fine_pct))
+                accomplice_fine = max(1, scale(accomplice_wealth, fine_pct))
                 economy.fine_user_wealth(guild_id, accomplice.id, accomplice_fine)
 
                 msg_template = random.choice(DUO_FAIL_MESSAGES)

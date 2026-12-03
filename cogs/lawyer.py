@@ -29,7 +29,7 @@ import logging
 from economy import (
     get_coins, jail_remaining, release_from_jail, adjust_jail_sentence,
     transfer_to_house, record_game, kv_get, kv_set, get_jail_info,
-    item_qty, consume_item, grant_item, today_str,
+    item_qty, consume_item, grant_item, today_str, scale,
 )
 from items import JAIL_CARD, display as item_display
 from game_common import format_coins
@@ -106,7 +106,7 @@ class Lawyer(commands.Cog):
 
     @staticmethod
     def _fee(wallet: int, fee_pct: float) -> int:
-        return max(MIN_FEE, int(wallet * fee_pct))
+        return max(MIN_FEE, scale(wallet, fee_pct))
 
     def _menu(self, wallet: int) -> str:
         lines = ["⚖️ **Pick your defense** — `lawyer <tier>` (retainer = a cut of your wallet, paid win or lose):"]

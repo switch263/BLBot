@@ -10,7 +10,7 @@ casino_payout / refund_from_house / mint_house_bailout participates for free.
 
 This cog drains that queue on a 30s poll and announces the loss in #game-spam,
 blaming the player entirely — because it IS their fault. They chose to sit on
-1e300 coins. Taunt lines are hand-written in
+~1e602 coins. Taunt lines are hand-written in
 data_files/coincap_taunts.txt (see taunts.py).
 
 State: cog_kv namespace "coincap", guild key `pending` — written by economy.py,

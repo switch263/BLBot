@@ -32,7 +32,7 @@ class Richest(commands.Cog):
             member = guild.get_member(uid)
             name = member.display_name if member else f"User {uid}"
             net = won - lost
-            net_str = f"+{net}" if net >= 0 else str(net)
+            net_str = format_coins(net, signed=True)
             desc += f"{medals[i]} **{name}** — {format_coins(wealth)} coins (net: {net_str})\n"
 
         embed = discord.Embed(

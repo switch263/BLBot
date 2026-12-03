@@ -38,7 +38,7 @@ import discord
 from economy import (casino_ban_message, check_bet, get_coins, jail_message,
                      prestige_surcharge, prestige_win_mult, refund_from_house,
                      transfer_to_house)
-from amount import parse_amount, amount_error
+from amount import parse_amount, amount_error, scale  # noqa: F401  (scale re-exported for cogs)
 from taunts import broke_taunt
 
 

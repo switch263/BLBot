@@ -9,7 +9,7 @@ from economy import (
     record_game,
     get_coins, jail_remaining,
     get_active_jails, pay_bail, jail_user,
-    casino_payout,
+    casino_payout, scale,
 )
 from game_common import prestige_trailer, format_coins
 
@@ -123,7 +123,7 @@ class BailBonds(commands.Cog):
 
         bail = result["amount"]
         mult, jail_s, flavor = _pick_outcome()
-        requested = int(bail * mult)
+        requested = scale(bail, mult)
         payout = casino_payout(guild.id, payer.id, requested) if requested > 0 else 0
         short_note = ""
         if requested > 0 and payout < requested:
@@ -139,7 +139,7 @@ class BailBonds(commands.Cog):
             f"_{flavor}_",
         ]
         if jail_s > 0:
-            bondsman_bail = max(50, int(bail * 0.3))
+            bondsman_bail = max(50, scale(bail, 0.3))
             jail_user(
                 guild.id, payer.id, jail_s,
                 reason="Bond-tampering charges",

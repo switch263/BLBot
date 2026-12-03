@@ -29,6 +29,7 @@ import time
 import logging
 
 import economy
+from economy import scale
 from game_common import prestige_trailer, format_coins
 
 logger = logging.getLogger(__name__)
@@ -99,7 +100,7 @@ class HeistInsurance(commands.Cog):
             return
 
         wallet = economy.get_coins(guild.id, user.id)
-        premium = max(INSURANCE_PREMIUM_MIN, int(wallet * INSURANCE_PREMIUM_PCT))
+        premium = max(INSURANCE_PREMIUM_MIN, scale(wallet, INSURANCE_PREMIUM_PCT))
         bet_result = economy.transfer_to_house(guild.id, user.id, premium, is_bet=False)
         if not bet_result.get("ok"):
             if bet_result.get("error") == "broke":
@@ -160,7 +161,7 @@ class HeistInsurance(commands.Cog):
             await reply("🧾 You've already claimed on this policy. One payout per policy.")
             return
 
-        payout = max(1, int(amount * INSURANCE_COVERAGE_PCT))
+        payout = max(1, scale(amount, INSURANCE_COVERAGE_PCT))
         paid = economy.casino_payout(guild.id, user.id, payout)
         minted = 0
         if paid < payout:  # the bank always honors a valid claim — mint the rest
@@ -213,7 +214,7 @@ class HeistInsurance(commands.Cog):
         if amount > 0 and loss_ts >= policy["since_ts"]:
             lines.append(
                 f"📌 Pending claim: robbed of **{format_coins(amount)}** — `/reclaim` to collect "
-                f"**{format_coins(int(amount * INSURANCE_COVERAGE_PCT))}**."
+                f"**{format_coins(scale(amount, INSURANCE_COVERAGE_PCT))}**."
             )
         else:
             lines.append("No claimable robbery yet. Stay frosty.")

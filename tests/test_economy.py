@@ -395,16 +395,38 @@ def test_check_bet_rejects_stakes_above_the_ceiling():
     assert economy.check_bet(0) is not None
 
 
-def test_guard_is_far_past_int64_but_under_float_max():
-    # Money is arbitrary precision now; MAX_COINS is a sanity guard, not the
-    # storage limit. int64 is where values switch to text. The guard must stay
-    # below float max with room for a payout multiplier: cogs still compute
-    # int(bet * mult), and that raises OverflowError past ~1.8e308.
+def test_guard_is_far_past_float_max_so_money_math_must_be_integer():
+    # Money is arbitrary precision; MAX_COINS is a sanity guard, not the
+    # storage limit. int64 is where values switch to text. The guard sits far
+    # past float max (~1.8e308), so a maxed balance can't survive a float
+    # multiply at all — scale() is the only way to apply a multiplier.
     assert economy._SQLITE_MAX_INT == 2**63 - 1
-    assert economy.MAX_COINS == 10**300 - 1
-    assert economy.MAX_COINS > economy._SQLITE_MAX_INT ** 5
-    assert float(economy.MAX_COINS) * 1_000 < float("inf")
-    assert int(float(economy.MAX_COINS) * 100) > economy.MAX_COINS  # 100x a maxed bet still fits
+    assert economy.MAX_COINS == 10**602 - 1
+    with pytest.raises(OverflowError):
+        float(economy.MAX_COINS)
+    assert economy.scale(economy.MAX_COINS, 10) == economy.MAX_COINS * 10
+    assert economy.scale(economy.MAX_COINS, 0.5) == economy.MAX_COINS // 2
+
+
+def test_scale_matches_int_of_float_multiply_on_small_amounts():
+    # A float factor goes in by its shortest repr, so the familiar
+    # int(bet * mult) results are preserved where floats used to work —
+    # including the 10 * 0.7 case a binary-exact multiply would truncate to 6.
+    import random
+    from fractions import Fraction
+    from decimal import Decimal
+    assert economy.scale(10, 0.7) == 7
+    assert economy.scale(3, 1.1) == 3
+    assert economy.scale(10**600 + 7, 2) == 2 * 10**600 + 14
+    assert economy.scale(9, Fraction(1, 3)) == 3
+    assert economy.scale(100, Decimal("0.25")) == 25
+    rng = random.Random(1)
+    for _ in range(2000):
+        amt = rng.randrange(1, 10**12)
+        f = rng.choice([0.0, 0.05, 0.15, 0.5, 1.5, 2.0, 2.5, 3.33, rng.uniform(0, 5)])
+        assert abs(economy.scale(amt, f) - int(amt * f)) <= 1
+    with pytest.raises(ValueError):
+        economy.scale(10, float("inf"))
 
 
 def test_a_maxed_value_actually_round_trips_through_sqlite():

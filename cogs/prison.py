@@ -39,7 +39,7 @@ import time
 from economy import (
     kv_get, kv_set, kv_incr,
     jail_remaining, get_jail_info, adjust_jail_sentence,
-    refund_from_house, record_game,
+    refund_from_house, record_game, scale,
 )
 from amount import parse_amount, amount_error
 from game_common import format_coins
@@ -368,7 +368,7 @@ class Prison(commands.Cog):
             return
         weights = [o[0] for o in CARDS_OUTCOMES]
         _w, mult, flavor = random.choices(CARDS_OUTCOMES, weights=weights)[0]
-        win = int(stake * mult)
+        win = scale(stake, mult)
         if win > 0:
             kv_incr(guild.id, user.id, NAMESPACE, "cigs", win)
         record_game(guild.id, user.id, "prisoncards", win > stake)
@@ -395,7 +395,7 @@ class Prison(commands.Cog):
         self._stamp(guild.id, user.id, "smuggle_ts")
         weights = [o[0] for o in SMUGGLE_OUTCOMES]
         _w, mult, jail_delta, flavor = random.choices(SMUGGLE_OUTCOMES, weights=weights)[0]
-        win = int(stake * mult)
+        win = scale(stake, mult)
         if win > 0:
             kv_incr(guild.id, user.id, NAMESPACE, "cigs", win)
         tail = self._time_result(guild.id, user.id, jail_delta) if jail_delta else ""
@@ -450,7 +450,7 @@ class Prison(commands.Cog):
         _w, lo, hi, cig_pct, flavor = random.choices(SNITCH_OUTCOMES, weights=weights)[0]
         delta = random.randint(min(lo, hi), max(lo, hi)) if lo != hi else lo
         if cig_pct > 0:
-            lost = int(self._cigs(guild.id, user.id) * cig_pct)
+            lost = scale(self._cigs(guild.id, user.id), cig_pct)
             if lost:
                 kv_incr(guild.id, user.id, NAMESPACE, "cigs", -lost)
         tail = self._time_result(guild.id, user.id, delta) if delta else ""

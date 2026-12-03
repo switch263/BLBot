@@ -5,7 +5,7 @@ import random
 import logging
 
 from economy import get_coins, jail_user, casino_payout, record_game
-from game_common import StakeView, casino_prelude, prestige_trailer, format_coins
+from game_common import StakeView, casino_prelude, scale, prestige_trailer, format_coins
 
 logger = logging.getLogger(__name__)
 
@@ -151,12 +151,12 @@ class Insurance(commands.Cog):
         bet = view.bet
 
         if mult >= 1.0:
-            requested = int(bet * mult)
+            requested = scale(bet, mult)
             paid = casino_payout(guild_id, user_id, requested)
             short = f" *(house was short — owed {format_coins(requested)})*" if paid < requested else ""
             result = f"**×{mult:.2f}** → **{format_coins(paid - bet, signed=True)}** coins.{short}" + prestige_trailer(guild_id, user_id)
         elif mult > 0:
-            requested = int(bet * mult)
+            requested = scale(bet, mult)
             paid = casino_payout(guild_id, user_id, requested)
             short = f" *(house was short — owed {format_coins(requested)})*" if paid < requested else ""
             result = f"**×{mult:.2f}** → partial payout **{format_coins(paid)}**. Lost **{format_coins(bet - paid)}**.{short}" + prestige_trailer(guild_id, user_id)
@@ -165,7 +165,7 @@ class Insurance(commands.Cog):
 
         jail_line = ""
         if jail_s > 0:
-            bail_amount = max(50, int(bet * 0.5))
+            bail_amount = max(50, scale(bet, 0.5))
             channel_id = getattr(interaction.channel, "id", 0)
             jail_user(
                 guild_id, user_id, jail_s,

@@ -25,7 +25,7 @@ import logging
 
 import economy
 from amount import amount_error, format_compact
-from game_common import STAKE_TIMEOUT, casino_prelude, parse_wallet_amount, refund_stake, button_label, prestige_trailer, format_coins
+from game_common import STAKE_TIMEOUT, casino_prelude, scale, parse_wallet_amount, refund_stake, button_label, prestige_trailer, format_coins
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +86,7 @@ class GauntletView(discord.ui.View):
 
     @property
     def banked(self) -> int:
-        return int(self.bet * self.current_mult)
+        return scale(self.bet, self.current_mult)
 
     def _next_round(self):
         """The (survival_prob, multiplier) the player is about to risk, or None
@@ -105,7 +105,7 @@ class GauntletView(discord.ui.View):
     # ---- embeds ---------------------------------------------------------
     def active_embed(self) -> discord.Embed:
         p, m = self._next_round()
-        win_val = int(self.bet * m)
+        win_val = scale(self.bet, m)
         lines = [
             f"**Bet:** {format_coins(self.bet)}",
             f"**Banked:** {format_coins(self.banked)}  (×{self.current_mult:g})",
@@ -145,7 +145,7 @@ class GauntletView(discord.ui.View):
     def _bust_embed(self) -> discord.Embed:
         self._disable()
         _p, m = self._next_round()
-        missed = int(self.bet * m)
+        missed = scale(self.bet, m)
         return discord.Embed(
             title="💥 BUSTED",
             description=(
@@ -169,7 +169,7 @@ class GauntletView(discord.ui.View):
         the game. casino_payout draws house funds (on-hand + reserve); any
         shortfall is minted so the winner is never shortchanged. Returns
         (paid, minted) where paid is always the full requested amount."""
-        requested = int(self.bet * self.current_mult)
+        requested = scale(self.bet, self.current_mult)
         paid = economy.casino_payout(self.guild_id, self.user_id, requested)
         minted = 0
         if paid < requested:
@@ -262,7 +262,7 @@ class Gauntlet(commands.Cog):
 
         # The whole point: the ceiling scales with the house, not a flat 100k.
         house_on_hand = economy.get_coins(guild.id, economy.get_house_id())
-        table_limit = int(house_on_hand * GAUNTLET_MAX_HOUSE_PCT)
+        table_limit = scale(house_on_hand, GAUNTLET_MAX_HOUSE_PCT)
         if table_limit < GAUNTLET_MIN_BET:
             await reply("The house is too thin to open the Gauntlet right now. Come back when the pot's healthier.")
             return

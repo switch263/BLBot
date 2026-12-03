@@ -6,7 +6,7 @@ import logging
 
 from economy import get_coins, casino_payout, record_game
 from amount import format_compact
-from game_common import STAKE_TIMEOUT, casino_prelude, refund_stake, button_label, prestige_trailer, format_coins
+from game_common import STAKE_TIMEOUT, casino_prelude, scale, refund_stake, button_label, prestige_trailer, format_coins
 from gridgame import GridView
 
 logger = logging.getLogger(__name__)
@@ -131,7 +131,7 @@ class ExpeditionView(GridView):
                 headline = f"🦍 **BIGFOOT PHOTOGRAPHED!** {random.choice(BIGFOOT_NARRATIVES)}"
                 breakdown = (f"Final multiplier: **{final_mult:.2f}×** "
                              f"({base_mult:.2f}× prints × {BIGFOOT_MULT:.0f}× jackpot).")
-            requested = int(self.bet * final_mult)
+            requested = scale(self.bet, final_mult)
             paid = casino_payout(self.guild_id, self.user_id, requested)
             record_game(self.guild_id, self.user_id, "bigfoot", won=True)
             self.finish()
@@ -156,7 +156,7 @@ class ExpeditionView(GridView):
                 "You haven't even left the parking lot yet.", ephemeral=True)
             return
         mult = current_multiplier(self.footprints_found)
-        requested = int(self.bet * mult)
+        requested = scale(self.bet, mult)
         paid = casino_payout(self.guild_id, self.user_id, requested)
         record_game(self.guild_id, self.user_id, "bigfoot", won=True)
         self.finish()
@@ -176,7 +176,7 @@ class ExpeditionView(GridView):
         # refund the stake if they never found one.
         if self.footprints_found > 0:
             mult = current_multiplier(self.footprints_found)
-            requested = int(self.bet * mult)
+            requested = scale(self.bet, mult)
             paid = casino_payout(self.guild_id, self.user_id, requested)
             record_game(self.guild_id, self.user_id, "bigfoot", won=True)
             short = f" *(house was short — owed {format_coins(requested)})*" if paid < requested else ""
@@ -194,7 +194,7 @@ class ExpeditionView(GridView):
 
     def _refresh_cashout(self):
         mult = current_multiplier(self.footprints_found)
-        net = int(self.bet * mult) - self.bet
+        net = scale(self.bet, mult) - self.bet
         self.action_btn.label = button_label(f"Head Back ({mult:.2f}×, +{format_compact(net)})")
 
 

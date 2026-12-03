@@ -33,6 +33,7 @@ It's a pure module — no Discord, no DB.
 
 import re
 from decimal import Context, Decimal, InvalidOperation
+from fractions import Fraction
 
 _SUFFIXES = {
     "k": 10**3,
@@ -57,7 +58,7 @@ _SUFFIXES = {
 # Duplicated rather than imported so this module stays pure — no DB, no config.
 # Anything a player types above it is rejected outright rather than clamped:
 # "1e500" is a typo or a probe, not a bet.
-MAX_AMOUNT = 10**300 - 1  # see economy.MAX_COINS
+MAX_AMOUNT = 10**602 - 1  # see economy.MAX_COINS
 
 # Amounts are parsed with Decimal, never float. A float carries only 53 bits of
 # mantissa (~9e15), so `float("9223372036854775807")` rounds UP and typing
@@ -65,7 +66,7 @@ MAX_AMOUNT = 10**300 - 1  # see economy.MAX_COINS
 # both the integer and the `1.5k` decimal forms — but only up to the context
 # precision, so every calculation runs under _CTX (enough digits to hold the
 # guard with room to spare; the default 28 would round a 30-digit stake).
-_CTX = Context(prec=700)
+_CTX = Context(prec=1300)
 
 # digits with optional , _ or space grouping, optional decimal, optional
 # exponent (`2.5e40`) OR magnitude suffix — never both.
@@ -187,3 +188,28 @@ def format_compact(n) -> str:
             frac = f"{rem * 10**places // scale:0{places}d}".rstrip("0")
             return f"{sign}{whole}{'.' + frac if frac else ''}{suffix}"
     return f"{sign}{n}"  # unreachable
+
+
+def scale(amount, factor) -> int:
+    """`int(amount * factor)` for money, without ever touching a float.
+
+    THE way to apply a multiplier, percentage or random cut to a coin amount.
+    Python raises OverflowError the moment an int past ~1.8e308 meets a float
+    (`int(bet * 1.5)`, `pot * random.uniform(...)`), and the coin guard sits
+    far above that, so a plain float multiply is a crash waiting for a rich
+    enough player. This multiplies in Decimal at 1300 digits instead.
+
+    `factor` may be an int, float, Decimal or Fraction. A float goes in by its
+    shortest repr, so `scale(10, 0.7)` is 7, exactly what `int(10 * 0.7)`
+    gives, rather than the 6 its binary expansion would truncate to. The
+    result truncates toward zero, matching int(). Pure, like the rest of
+    this module."""
+    amount = int(amount)
+    if isinstance(factor, int):  # covers bool
+        return amount * int(factor)
+    if isinstance(factor, Fraction):
+        return int(amount * factor)
+    d = factor if isinstance(factor, Decimal) else Decimal(repr(float(factor)))
+    if not d.is_finite():
+        raise ValueError(f"cannot scale coins by {factor!r}")
+    return int(_CTX.multiply(Decimal(amount), d))

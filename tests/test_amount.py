@@ -56,10 +56,10 @@ def test_ceiling_matches_economy():
 
 
 @pytest.mark.parametrize("raw", [
-    "9999e297",                   # exponent form past the guard
-    "1" + "0" * 300,              # raw digits past the guard
+    "9999e599",                   # exponent form past the guard
+    "1" + "0" * 602,              # raw digits past the guard
     MAX_AMOUNT + 1,               # already-int input past the guard
-    float(MAX_AMOUNT) * 10,
+    float("inf"),                 # no finite float can pass the guard any more
 ])
 def test_rejects_above_ceiling(raw):
     # Absurd stakes are refused outright, not silently clamped — a typed
@@ -76,7 +76,7 @@ def test_big_suffixes_and_scientific_notation(text, expected):
     assert parse_amount(text) == expected
 
 
-@pytest.mark.parametrize("text", ["1e3k", "1e", "e30", "1e-5", "1e1000", "1e300"])
+@pytest.mark.parametrize("text", ["1e3k", "1e", "e30", "1e-5", "1e1000", "1e603"])
 def test_malformed_or_oversized_exponents_are_rejected(text):
     assert parse_amount(text) is None
 

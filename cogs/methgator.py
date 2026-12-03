@@ -4,7 +4,7 @@ import random
 import logging
 
 from economy import get_coins, casino_payout, record_game
-from game_common import StakeView, casino_prelude, prestige_trailer, format_coins
+from game_common import StakeView, casino_prelude, scale, prestige_trailer, format_coins
 
 logger = logging.getLogger(__name__)
 
@@ -202,7 +202,7 @@ class MethGator(commands.Cog):
         bet = view.bet
 
         if mult > 0:
-            requested = int(bet * mult)
+            requested = scale(bet, mult)
             paid = casino_payout(guild_id, user_id, requested)
             short = f" *(house was short — owed {format_coins(requested)})*" if paid < requested else ""
             if mult >= 1.0:

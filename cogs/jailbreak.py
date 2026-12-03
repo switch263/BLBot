@@ -7,7 +7,7 @@ import logging
 
 from economy import (
     get_coins, jail_remaining, release_from_jail, adjust_jail_sentence,
-    transfer_to_house, record_game, kv_get, kv_set, get_jail_info,
+    transfer_to_house, record_game, kv_get, kv_set, get_jail_info, scale,
 )
 from game_common import format_coins
 
@@ -144,7 +144,7 @@ class JailBreak(commands.Cog):
             )
         elif kind == FINE:
             wallet = get_coins(guild.id, user.id)
-            fine = min(wallet, max(1_000, int(wallet * 0.15)))
+            fine = min(wallet, max(1_000, scale(wallet, 0.15)))
             if fine > 0:
                 transfer_to_house(guild.id, user.id, fine, is_bet=False)
                 result_line = (

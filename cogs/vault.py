@@ -22,7 +22,7 @@ import time
 from collections import Counter
 
 from economy import get_coins, record_game, casino_payout, kv_get, kv_set
-from game_common import StakeView, casino_prelude, format_coins, refund_stake, prestige_trailer
+from game_common import StakeView, casino_prelude, format_coins, refund_stake, prestige_trailer, scale
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +253,7 @@ class SubmitButton(discord.ui.Button):
         if solved:
             g.ended = True
             mult = cfg["payouts"].get(attempts_used, cfg["payouts"][MAX_ATTEMPTS])
-            requested = int(g.bet * mult)
+            requested = scale(g.bet, mult)
             paid = casino_payout(g.guild_id, g.user_id, requested)
             record_game(g.guild_id, g.user_id, cfg["game"], won=True)
             for child in view.children:

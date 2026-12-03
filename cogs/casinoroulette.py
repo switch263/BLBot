@@ -8,7 +8,7 @@ from economy import (
     get_coins, record_game, get_house_state, casino_payout,
     GREEN_JACKPOT_MIN_PCT, GREEN_JACKPOT_MAX_PCT,
     HOUSE_HEIST_MIN_PCT, HOUSE_HEIST_MAX_PCT, BOT_HEIST_VAULT_ODDS,
-    POT_WIN_SKIM_PCT, POT_ACCRUAL_SECONDS,
+    POT_WIN_SKIM_PCT, POT_ACCRUAL_SECONDS, scale,
 )
 from game_common import casino_prelude, prestige_trailer, format_coins
 
@@ -74,7 +74,7 @@ class CasinoRoulette(commands.Cog):
             if hit_jackpot_shot:
                 on_hand = get_house_state(guild.id)["on_hand"]
                 jackpot_pct = random.uniform(GREEN_JACKPOT_MIN_PCT, GREEN_JACKPOT_MAX_PCT)
-                jackpot_cap = int(on_hand * jackpot_pct)
+                jackpot_cap = scale(on_hand, jackpot_pct)
                 if jackpot_cap > 0:
                     jackpot_paid = casino_payout(guild.id, user.id, jackpot_cap)
                     if jackpot_paid > 0:
@@ -112,10 +112,10 @@ class CasinoRoulette(commands.Cog):
         apr_pct = state["apr"] * 100
         banked = state.get("banked", 0)
         bank_apr_pct = state.get("bank_apr", 0) * 100
-        green_lo = int(on_hand * GREEN_JACKPOT_MIN_PCT)
-        green_hi = int(on_hand * GREEN_JACKPOT_MAX_PCT)
-        heist_lo = int(on_hand * HOUSE_HEIST_MIN_PCT)
-        heist_hi = int(on_hand * HOUSE_HEIST_MAX_PCT)
+        green_lo = scale(on_hand, GREEN_JACKPOT_MIN_PCT)
+        green_hi = scale(on_hand, GREEN_JACKPOT_MAX_PCT)
+        heist_lo = scale(on_hand, HOUSE_HEIST_MIN_PCT)
+        heist_hi = scale(on_hand, HOUSE_HEIST_MAX_PCT)
         green_pct_range = f"{int(GREEN_JACKPOT_MIN_PCT*100)}–{int(GREEN_JACKPOT_MAX_PCT*100)}%"
         heist_pct_range = f"{int(HOUSE_HEIST_MIN_PCT*100)}–{int(HOUSE_HEIST_MAX_PCT*100)}%"
         return (

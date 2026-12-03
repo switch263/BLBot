@@ -7,7 +7,7 @@ import asyncio
 import time
 
 from economy import get_coins, jail_message, record_game, transfer_to_house, casino_payout
-from game_common import casino_prelude, prestige_trailer, format_coins
+from game_common import casino_prelude, prestige_trailer, format_coins, scale
 
 logger = logging.getLogger(__name__)
 
@@ -519,7 +519,7 @@ class Blackjack(commands.Cog):
                 bet = p.hand_bets[i]
                 if is_blackjack(h) and len(p.hands) == 1 and not dealer_bj:
                     # natural blackjack — 3:2
-                    pay = int(bet * 2.5)
+                    pay = scale(bet, 2.5)
                     payout += pay
                     results.append(f"🎉 blackjack ({ptotal}) → +{format_coins(pay - bet)}")
                 elif dealer_bj and not is_blackjack(h):

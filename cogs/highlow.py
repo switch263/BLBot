@@ -6,7 +6,7 @@ import logging
 
 from economy import get_coins, record_game, casino_payout
 from amount import format_compact
-from game_common import StakeView, casino_prelude, refund_stake, button_label, prestige_trailer, format_coins
+from game_common import StakeView, casino_prelude, scale, refund_stake, button_label, prestige_trailer, format_coins
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,7 @@ class CashOutButton(discord.ui.Button):
             await interaction.response.send_message("No streak yet — make at least one correct call first.", ephemeral=True)
             return
         g.ended = True
-        requested = int(g.bet * g.multiplier)
+        requested = scale(g.bet, g.multiplier)
         paid = casino_payout(g.guild_id, g.user_id, requested)
         net = paid - g.bet
         record_game(g.guild_id, g.user_id, "highlow", won=net > 0)
@@ -120,7 +120,7 @@ class HighLowView(StakeView):
 
     def _refresh(self):
         g = self.game
-        payout = int(g.bet * g.multiplier)
+        payout = scale(g.bet, g.multiplier)
         self.cashout.label = button_label(f"Cash Out ({g.multiplier:.2f}×, +{format_compact(payout - g.bet)})")
         self.cashout.disabled = g.ended or g.streak == 0
 
@@ -133,7 +133,7 @@ class HighLowView(StakeView):
         g.ended = True
         if g.streak == 0:
             return self.cog._render(g, refund_stake(g.guild_id, g.user_id, g.bet))
-        requested = int(g.bet * g.multiplier)
+        requested = scale(g.bet, g.multiplier)
         paid = casino_payout(g.guild_id, g.user_id, requested)
         record_game(g.guild_id, g.user_id, "highlow", won=paid > g.bet)
         short = f" *(house was short — owed {format_coins(requested)})*" if paid < requested else ""

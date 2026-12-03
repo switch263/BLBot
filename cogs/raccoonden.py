@@ -6,7 +6,7 @@ import logging
 
 from economy import get_coins, record_game, casino_payout, transfer_to_house
 from amount import format_compact
-from game_common import STAKE_TIMEOUT, casino_prelude, refund_stake, button_label, prestige_trailer, format_coins
+from game_common import STAKE_TIMEOUT, casino_prelude, scale, refund_stake, button_label, prestige_trailer, format_coins
 from gridgame import GridView
 
 logger = logging.getLogger(__name__)
@@ -192,7 +192,7 @@ class DenView(GridView):
     async def _cash_out(self, interaction: discord.Interaction, perfect: bool):
         self.won = True
         mult = self.get_multiplier()
-        requested = int(self.bet * mult)
+        requested = scale(self.bet, mult)
         paid = casino_payout(self.guild_id, self.user_id, requested)
         record_game(self.guild_id, self.user_id, "den", won=True)
         self.finish()
@@ -210,7 +210,7 @@ class DenView(GridView):
         # Untouched den: refund. Otherwise climb out at whatever they've got.
         if self.revealed:
             mult = self.get_multiplier()
-            requested = int(self.bet * mult)
+            requested = scale(self.bet, mult)
             paid = casino_payout(self.guild_id, self.user_id, requested)
             record_game(self.guild_id, self.user_id, "den", won=True)
             short = f" *(house was short — owed {format_coins(requested)})*" if paid < requested else ""
@@ -228,7 +228,7 @@ class DenView(GridView):
     # ---- bonuses ------------------------------------------------------------
     def _refresh_cashout(self):
         mult = self.get_multiplier()
-        net = int(self.bet * mult) - self.bet
+        net = scale(self.bet, mult) - self.bet
         self.action_btn.label = button_label(f"Climb Out ({mult:.2f}×, +{format_compact(net)})")
 
     def _apply_bonus_effect(self):
@@ -271,7 +271,7 @@ class RaccoonDen(commands.Cog):
             f"Revealed: **{len(v.revealed)}/{safe_possible}** | Multiplier: {mult_label}",
         ]
         if not v.resolved:
-            lines.append(f"Click bins to dig. Climb Out any time to bank **{format_coins(int(v.bet * mult))}** coins.")
+            lines.append(f"Click bins to dig. Climb Out any time to bank **{format_coins(scale(v.bet, mult))}** coins.")
         if footer:
             lines.append("")
             lines.append(footer)

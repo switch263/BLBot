@@ -32,7 +32,7 @@ import logging
 
 import economy
 from amount import amount_error, format_compact
-from game_common import STAKE_TIMEOUT, casino_prelude, parse_wallet_amount, refund_stake, button_label, prestige_trailer, format_coins
+from game_common import STAKE_TIMEOUT, casino_prelude, scale, parse_wallet_amount, refund_stake, button_label, prestige_trailer, format_coins
 from gridgame import GridView
 
 logger = logging.getLogger(__name__)
@@ -82,7 +82,7 @@ class MinesView(GridView):
 
     @property
     def banked(self) -> int:
-        return int(self.bet * self.current_mult)
+        return scale(self.bet, self.current_mult)
 
     # ---- rendering ------------------------------------------------------
     def _sync(self):
@@ -104,7 +104,7 @@ class MinesView(GridView):
         ]
         if k < self.safe:
             nxt = self._mult(k + 1)
-            lines.append(f"Next gem → ×{nxt:g} (**{format_coins(int(self.bet * nxt))}**)")
+            lines.append(f"Next gem → ×{nxt:g} (**{format_coins(scale(self.bet, nxt))}**)")
         lines.append("Pick a tile, or cash out.")
         return discord.Embed(
             title="💣 MINES",
@@ -142,7 +142,7 @@ class MinesView(GridView):
     def _payout_now(self, won: bool) -> tuple[int, int]:
         """Pay the player IN FULL, minting any shortfall; record the game.
         Returns (paid, minted)."""
-        requested = int(self.bet * self.current_mult)
+        requested = scale(self.bet, self.current_mult)
         paid = economy.casino_payout(self.guild_id, self.user_id, requested)
         minted = 0
         if paid < requested:
@@ -239,7 +239,7 @@ class Mines(commands.Cog):
             return
 
         house_on_hand = economy.get_coins(guild.id, economy.get_house_id())
-        table_limit = int(house_on_hand * MINES_MAX_HOUSE_PCT)
+        table_limit = scale(house_on_hand, MINES_MAX_HOUSE_PCT)
         if table_limit < MINES_MIN_BET:
             await reply("The house is too thin to open the Mines table right now. Come back later.")
             return
