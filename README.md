@@ -14,6 +14,7 @@ Shared coin wallet across all games. Start with 100 coins. The bot itself is the
 | `!coinflip <bet> <heads/tails>` | Double or nothing |
 | `!blackjack <bet>` | Multi-player blackjack with 60s buy-in lobby |
 | `!highlow <bet>` | Predict next card higher/lower; streak builds multiplier |
+| `!psychic <bet>` | Madame Brenda seals a guess, you press ⬅️/➡️ — 15 rounds vs a predictor that learns *your* habits. `!tells` shows what she knows |
 | `!vault <bet>` | Mastermind-style 4-digit safecrack, 6 attempts |
 | `!bet <red/black/even/odd/N> <amount>` | Casino roulette (hit green = claim the pot) |
 | `!pot` | Show the current house pot |

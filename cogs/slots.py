@@ -201,6 +201,7 @@ class Slots(commands.Cog):
         ("vault_extra_hard", "🧳 Suitcase Lock (/vault extra)", "Plays", "Cracked"),
         ("blackjack",  "🃏 Blackjack",              "Rounds",  "Wins"),
         ("highlow",    "🆙 Higher-Lower",           "Plays",   "Wins"),
+        ("psychic",    "🔮 Madame Brenda",          "Readings", "Outwitted"),
         ("pawnshop",   "💼 Pawn Shop",              "Plays",   "Wins"),
         ("heist",      "🥷 Heists",                 "Attempts", "Successes"),
         ("crewheist",  "🚐 Crew Heists",            "Jobs",    "Scores"),
