@@ -1,7 +1,8 @@
 # Direct dependencies only — pip resolves the transitive tree (aiohttp's
 # friends, etc.) itself. Compatible-release pins (~=) take bugfixes but not
-# breaking majors on rebuild.
+# breaking majors on rebuild. Floors sit at the first release clear of every
+# known advisory (aiohttp 3.14.4, Pillow 13.0.0) — never lower them.
 discord.py~=2.4
-aiohttp~=3.11
-Pillow~=12.3
+aiohttp>=3.14.4,<4
+Pillow>=13.0.0,<14
 lenny~=0.1.3
