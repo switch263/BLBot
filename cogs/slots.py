@@ -205,6 +205,7 @@ class Slots(commands.Cog):
         ("prophecy",   "🪧 Doomsday Prophet",       "Prophecies", "Fulfilled"),
         ("timemachine", "⏪ Time Machine",           "Trips",   "Profited"),
         ("interrogate", "🚨 The Interrogation",     "Cases",   "Cashed out"),
+        ("tontine",    "⚰️ The Tontine",            "Tontines", "Survived"),
         ("pawnshop",   "💼 Pawn Shop",              "Plays",   "Wins"),
         ("heist",      "🥷 Heists",                 "Attempts", "Successes"),
         ("crewheist",  "🚐 Crew Heists",            "Jobs",    "Scores"),
