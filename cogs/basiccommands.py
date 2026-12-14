@@ -22,10 +22,6 @@ class BasicCommands(commands.Cog):
     async def ping(self, ctx):
         await ctx.send('Pong!')
 
-    @app_commands.command(name="ping", description="Check if the bot is alive")
-    async def ping_slash(self, interaction: discord.Interaction):
-        await interaction.response.send_message('Pong!')
-
     # --- Roll ---
     def _roll_dice(self, dice: str) -> str:
         """Parse NdN format and return results or error message."""
@@ -46,11 +42,6 @@ class BasicCommands(commands.Cog):
         """Rolls a dice in NdN format."""
         await ctx.send(self._roll_dice(dice))
 
-    @app_commands.command(name="roll", description="Roll dice in NdN format (e.g. 2d6)")
-    @app_commands.describe(dice="Dice format like 2d6, 1d20, 4d8")
-    async def roll_slash(self, interaction: discord.Interaction, dice: str):
-        await interaction.response.send_message(self._roll_dice(dice))
-
     # --- Choose ---
     @commands.command(description='For when you wanna settle the score some other way', name="Choose",
                       aliases=['pick', 'Pick', 'choose'])
@@ -58,25 +49,11 @@ class BasicCommands(commands.Cog):
         """Chooses between multiple choices."""
         await ctx.send(random.choice(choices))
 
-    @app_commands.command(name="choose", description="Choose between multiple options")
-    @app_commands.describe(choices="Options separated by commas (e.g. pizza, tacos, burgers)")
-    async def choose_slash(self, interaction: discord.Interaction, choices: str):
-        options = [c.strip() for c in choices.split(',') if c.strip()]
-        if not options:
-            await interaction.response.send_message("Give me some choices separated by commas!")
-            return
-        await interaction.response.send_message(random.choice(options))
-
     # --- Joined ---
     @commands.command()
     async def joined(self, ctx, member: discord.Member):
         """Says when a member joined."""
         await ctx.send('{0.name} joined in {0.joined_at}'.format(member))
-
-    @app_commands.command(name="joined", description="See when a member joined the server")
-    @app_commands.describe(member="The member to check")
-    async def joined_slash(self, interaction: discord.Interaction, member: discord.Member):
-        await interaction.response.send_message('{0.name} joined in {0.joined_at}'.format(member))
 
     # --- Lenny ---
     @commands.command()

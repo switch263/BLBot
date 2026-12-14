@@ -345,16 +345,6 @@ class Slots(commands.Cog):
         wallet = economy.get_wallet(interaction.guild_id, target.id)
         await interaction.response.send_message(embed=self._build_balance_embed(target, wallet))
 
-    @app_commands.command(name="slots_leaderboard", description="See the slots leaderboard")
-    async def slots_leaderboard_slash(self, interaction: discord.Interaction):
-        rows = economy.get_leaderboard(interaction.guild_id, limit=5)
-        embed = self._build_leaderboard_embed(interaction.guild, rows)
-        if embed:
-            await interaction.response.send_message(embed=embed)
-        else:
-            await interaction.response.send_message("No one has played slots yet!")
-
-
     @commands.command(name="freespin")
     @commands.guild_only()
     async def freespin_prefix(self, ctx):

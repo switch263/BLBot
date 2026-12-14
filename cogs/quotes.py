@@ -1,6 +1,4 @@
-import discord
 from discord.ext import commands
-from discord import app_commands
 from config import dbtype, dbfile
 import sqlite3
 from sqlite3 import Error
@@ -95,18 +93,6 @@ class Quotes(commands.Cog):
                 return
             _, msg = self._get_quote(quote_id)
             await ctx.send(msg)
-
-    @app_commands.command(name="quote_add", description="Add a quote to the database")
-    @app_commands.describe(quote="The quote to add")
-    async def quote_add_slash(self, interaction: discord.Interaction, quote: str):
-        _, msg = self._add_quote(quote)
-        await interaction.response.send_message(msg)
-
-    @app_commands.command(name="quote", description="Get a quote from the database")
-    @app_commands.describe(quote_id="Specific quote ID (leave empty for random)")
-    async def quote_get_slash(self, interaction: discord.Interaction, quote_id: int = None):
-        _, msg = self._get_quote(quote_id)
-        await interaction.response.send_message(msg)
 
 
 async def setup(bot):

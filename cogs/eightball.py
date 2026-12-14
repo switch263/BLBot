@@ -1,6 +1,4 @@
-import discord
 from discord.ext import commands
-from discord import app_commands
 import random
 import logging
 
@@ -38,11 +36,6 @@ class EightBall(commands.Cog):
     async def eightball(self, ctx):
         """ Return an 8-ball response."""
         await ctx.send(":8ball:" + random.choice(ANSWERS))
-
-    @app_commands.command(name="8ball", description="Ask the magic 8-ball a question")
-    @app_commands.describe(question="Your question for the 8-ball")
-    async def eightball_slash(self, interaction: discord.Interaction, question: str):
-        await interaction.response.send_message(f"**Q:** {question}\n:8ball: {random.choice(ANSWERS)}")
 
 
 async def setup(bot):
