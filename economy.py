@@ -2974,6 +2974,391 @@ def burn_purchase(guild_id: int, user_id: int, amount: int, namespace: str,
         return {"ok": False, "error": "db"}
 
 
+# --- Escrow (escrow_*) --------------------------------------------------------
+# Player-funded pots that sit OUTSIDE every wallet, bank and house bucket, plus
+# the versioned game state that goes with them. First user: the multi-day
+# Tontine. Nothing here knows what a tontine is — the helpers take a state
+# namespace from ESCROW_STATE_NAMESPACES and a pot key the caller chooses.
+#
+# Storage (all cog_kv, so a wipe clears pots, stakes and state together — none
+# of these namespaces may ever join _CLEAR_ECONOMY_KEEP_NAMESPACES):
+#   (guild, 0,      ESCROW_NS,       pot_key) -> pot total (money, TEXT-safe)
+#   (guild, player, ESCROW_STAKE_NS, pot_key) -> that player's live stake
+#   (guild, 0,      <state ns>,      key)     -> JSON object with an int "version"
+#
+# THE VERSION-CAS RULE. Every write to a state row names the version it read
+# (`expect_version`; None = "the row must not exist yet") and is refused as
+# `stale` — nothing written, no coin moved — if the stored row disagrees. The
+# helper, not the caller, stamps the new version (expected + 1, or 1 on
+# create), so two writers that read the same version can never both land, and
+# a writer that forgot to bump can't open an ABA window. The money moves in
+# escrow_begin / escrow_settle sit under the SAME check in the SAME
+# transaction as their state write, so a pot can't be paid out twice: the
+# first settle deletes the state, and every later one is `stale`. A state key
+# should be unique per game — a deleted-and-recreated row restarts at
+# version 1.
+#
+# THE EXACT-SUM SETTLEMENT RULE. escrow_settle only runs when payments +
+# house_amount equal the pot to the coin. Rounding dust is the caller's
+# decision (give it to someone, or to the house) — the helper never invents a
+# destination for it, and never leaves a residue behind. The pot, every stake
+# row for it and the state row are deleted in the settling transaction.
+#
+# Escrowed coins are unheistable and unseizable: no drain, fine or seizure
+# helper reads these namespaces. They DO count in get_wealth (the basis for
+# percentage punishments) and in get_total_economy (they're real money).
+
+ESCROW_NS = "escrow"              # cog_kv user_id=0, key=pot_key -> pot total (TEXT money)
+ESCROW_STAKE_NS = "escrow_stake"  # cog_kv user_id=player, key=pot_key -> that player's live stake
+ESCROW_STATE_NAMESPACES = ("tontine",)  # the ONLY namespaces escrow state helpers may read/write
+
+
+def _escrow_check_ns(ns: str):
+    if ns not in ESCROW_STATE_NAMESPACES:
+        raise ValueError(f"escrow state namespace not allowed: {ns!r}")
+
+
+def _escrow_check_version(expect_version):
+    if expect_version is not None and (
+            isinstance(expect_version, bool) or not isinstance(expect_version, int)):
+        raise ValueError(f"expect_version must be int or None, not {expect_version!r}")
+
+
+def _escrow_parse_state(raw) -> dict | None:
+    """A stored state row as a dict, or None if it's malformed (no JSON object
+    or no integer "version"). Malformed rows are logged, never trusted."""
+    try:
+        state = json.loads(raw)
+    except (TypeError, ValueError):
+        state = None
+    if (not isinstance(state, dict) or isinstance(state.get("version"), bool)
+            or not isinstance(state.get("version"), int)):
+        logger.error("escrow: malformed state row %r", raw)
+        return None
+    return state
+
+
+def _escrow_cas(conn: sqlite3.Connection, guild_id: int, ns: str, key: str,
+                expect_version: int | None) -> int:
+    """Within an open transaction, enforce the version-CAS rule. Aborts with
+    `stale` on a mismatch; returns the version the next write must carry. A
+    malformed stored row matches nothing (it is never silently overwritten)."""
+    row = conn.execute(
+        "SELECT value FROM cog_kv WHERE guild_id=? AND user_id=0 AND namespace=? AND key=?",
+        (guild_id, ns, key),
+    ).fetchone()
+    if row is None:
+        if expect_version is not None:
+            raise _Abort({"ok": False, "error": "stale"})
+        return 1
+    state = _escrow_parse_state(row[0])
+    if expect_version is None or state is None or state["version"] != expect_version:
+        raise _Abort({"ok": False, "error": "stale"})
+    return expect_version + 1
+
+
+def _escrow_put_state(conn: sqlite3.Connection, guild_id: int, ns: str, key: str,
+                      state: dict, version: int):
+    if not isinstance(state, dict):
+        raise ValueError(f"escrow state must be a dict, not {type(state).__name__}")
+    payload = json.dumps({**state, "version": version})
+    conn.execute(
+        "INSERT INTO cog_kv (guild_id, user_id, namespace, key, value) VALUES (?,0,?,?,?) "
+        "ON CONFLICT(guild_id, user_id, namespace, key) DO UPDATE SET value=excluded.value",
+        (guild_id, ns, key, payload),
+    )
+
+
+def _escrow_pot(conn: sqlite3.Connection, guild_id: int, pot_key: str) -> int | None:
+    """The pot total, or None if there is no pot row."""
+    row = conn.execute(
+        "SELECT value FROM cog_kv WHERE guild_id=? AND user_id=0 AND namespace=? AND key=?",
+        (guild_id, ESCROW_NS, pot_key),
+    ).fetchone()
+    return None if row is None else coins_int(row[0])
+
+
+def escrow_state_read(guild_id: int, ns: str, key: str) -> dict | None:
+    """The state dict (with its "version"), or None if absent or malformed."""
+    _escrow_check_ns(ns)
+    try:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM cog_kv WHERE guild_id=? AND user_id=0 AND namespace=? AND key=?",
+                (guild_id, ns, key),
+            ).fetchone()
+    except sqlite3.Error as e:
+        logger.error(f"Database error in escrow_state_read: {e}")
+        return None
+    return _escrow_parse_state(row[0]) if row else None
+
+
+def escrow_state_all(ns: str) -> list[tuple[int, str, dict]]:
+    """Every (guild_id, key, state) in `ns`, across all guilds — for a sweep
+    loop. Malformed rows are logged and skipped."""
+    _escrow_check_ns(ns)
+    try:
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT guild_id, key, value FROM cog_kv WHERE user_id=0 AND namespace=? "
+                "ORDER BY guild_id, key",
+                (ns,),
+            ).fetchall()
+    except sqlite3.Error as e:
+        logger.error(f"Database error in escrow_state_all: {e}")
+        return []
+    out = []
+    for guild_id, key, raw in rows:
+        state = _escrow_parse_state(raw)
+        if state is not None:
+            out.append((guild_id, key, state))
+    return out
+
+
+def escrow_state_write(guild_id: int, ns: str, key: str, *, expect_version: int | None,
+                       new_state: dict | None, pot_key: str | None = None) -> dict:
+    """Compare-and-swap one state row (see THE VERSION-CAS RULE above).
+
+    expect_version=None creates (the row must not exist); new_state=None
+    deletes. The stored "version" is stamped here — expect_version + 1, or 1
+    on create — whatever new_state carries. Deleting with `pot_key` refuses
+    while that pot still holds coins.
+
+    Returns {"ok": True, "version": n} (n is None after a delete), or
+    {"ok": False, "error": "stale" | "pot_not_empty" | "db"}. Raises
+    ValueError for a namespace outside ESCROW_STATE_NAMESPACES, a non-int
+    expect_version or a non-dict new_state."""
+    _escrow_check_ns(ns)
+    _escrow_check_version(expect_version)
+    if new_state is not None and not isinstance(new_state, dict):
+        raise ValueError(f"escrow state must be a dict, not {type(new_state).__name__}")
+    try:
+        with _tx("escrow_state_write") as conn:
+            version = _escrow_cas(conn, guild_id, ns, key, expect_version)
+            if new_state is None:
+                if pot_key is not None and (_escrow_pot(conn, guild_id, pot_key) or 0) > 0:
+                    raise _Abort({"ok": False, "error": "pot_not_empty"})
+                conn.execute(
+                    "DELETE FROM cog_kv WHERE guild_id=? AND user_id=0 AND namespace=? AND key=?",
+                    (guild_id, ns, key),
+                )
+                version = None
+            else:
+                _escrow_put_state(conn, guild_id, ns, key, new_state, version)
+        return {"ok": True, "version": version}
+    except _Abort as a:
+        return a.result
+    except sqlite3.Error:
+        return {"ok": False, "error": "db"}
+
+
+def escrow_begin(guild_id: int, ns: str, key: str, pot_key: str, amount: int,
+                 user_ids: list[int], *, expect_version: int | None, min_payers: int,
+                 build_state) -> dict:
+    """Collect `amount` from each eligible player into the pot and write the
+    game state built from who actually paid — one transaction, all or nothing.
+
+    In list order (duplicates dropped), a player is skipped as "house" (the
+    house wallet, or user id 0), "memorial", "shareholder" (they don't gamble)
+    or "broke" (wallet < amount). Payers are debited with the same net_won
+    bump a transfer_to_house(is_bet=True) applies (no prestige surcharge, no
+    tithe — this is player money, not a house bet), the pot is credited, each
+    payer's stake row grows by `amount`, then `build_state(payers)` (pure, no
+    I/O) is written under the version CAS. An exception from build_state rolls
+    everything back and propagates.
+
+    Returns {"ok": True, "paid": [uids], "skipped": {uid: reason}, "pot": int,
+    "version": n}, or {"ok": False, "error": ...} with nothing moved:
+    "invalid_amount", "stale", "too_few" (with "skipped"), "pot_full", "db"."""
+    _escrow_check_ns(ns)
+    _escrow_check_version(expect_version)
+    if _to_int(amount) != clamp_amount(amount) or clamp_amount(amount) <= 0:
+        return {"ok": False, "error": "invalid_amount"}
+    amount = clamp_amount(amount)
+    house_id = get_house_id()
+    try:
+        with _tx("escrow_begin") as conn:
+            version = _escrow_cas(conn, guild_id, ns, key, expect_version)
+            payers: list[int] = []
+            skipped: dict[int, str] = {}
+            seen: set[int] = set()
+            for uid in user_ids:
+                if uid in seen:
+                    continue
+                seen.add(uid)
+                if uid == house_id or uid == 0:
+                    skipped[uid] = "house"
+                    continue
+                if is_memorial(uid):
+                    skipped[uid] = "memorial"
+                    continue
+                shares = conn.execute(
+                    "SELECT value FROM cog_kv WHERE guild_id=? AND user_id=? "
+                    "AND namespace=? AND key=?",
+                    (guild_id, uid, _SHARES_NS, SHARES_KEY),
+                ).fetchone()
+                if shares and _to_int(shares[0]) > 0:
+                    skipped[uid] = "shareholder"
+                    continue
+                wallet = conn.execute(
+                    "SELECT coins FROM wallets WHERE guild_id = ? AND user_id = ?",
+                    (guild_id, uid),
+                ).fetchone()
+                # A missing wallet would be created at STARTING_COINS on debit.
+                have = coins_int(wallet[0]) if wallet else STARTING_COINS
+                if have < amount:
+                    skipped[uid] = "broke"
+                    continue
+                payers.append(uid)
+            if len(payers) < max(1, min_payers):
+                raise _Abort({"ok": False, "error": "too_few", "skipped": skipped})
+            pot = _escrow_pot(conn, guild_id, pot_key) or 0
+            new_pot = pot + amount * len(payers)
+            if new_pot > MAX_COINS:
+                raise _Abort({"ok": False, "error": "pot_full"})
+            for uid in payers:
+                conn.execute(
+                    "INSERT OR IGNORE INTO wallets (guild_id, user_id, coins) VALUES (?, ?, ?)",
+                    (guild_id, uid, STARTING_COINS),
+                )
+                cur = conn.execute(
+                    f"UPDATE wallets SET coins = money_sub(coins, ?), {_SUB_NET_WON} "
+                    "WHERE guild_id = ? AND user_id = ? AND money_cmp(coins, ?) >= 0",
+                    (amount, amount, guild_id, uid, amount),
+                )
+                if cur.rowcount != 1:  # can't happen under BEGIN IMMEDIATE; belt and braces
+                    raise _Abort({"ok": False, "error": "db"})
+                conn.execute(
+                    "INSERT INTO cog_kv (guild_id, user_id, namespace, key, value) "
+                    "VALUES (?,?,?,?,?) ON CONFLICT(guild_id, user_id, namespace, key) "
+                    f"DO UPDATE SET {_ADD_KV_VALUE}",
+                    (guild_id, uid, ESCROW_STAKE_NS, pot_key, amount, amount),
+                )
+            conn.execute(
+                "INSERT INTO cog_kv (guild_id, user_id, namespace, key, value) VALUES (?,0,?,?,?) "
+                "ON CONFLICT(guild_id, user_id, namespace, key) DO UPDATE SET value=excluded.value",
+                (guild_id, ESCROW_NS, pot_key, new_pot),
+            )
+            _escrow_put_state(conn, guild_id, ns, key, build_state(list(payers)), version)
+        return {"ok": True, "paid": payers, "skipped": skipped, "pot": new_pot,
+                "version": version}
+    except _Abort as a:
+        return a.result
+    except sqlite3.Error:
+        return {"ok": False, "error": "db"}
+
+
+def escrow_settle(guild_id: int, ns: str, key: str, pot_key: str,
+                  payments: list[tuple[int, int]], house_amount: int, *,
+                  expect_version: int) -> dict:
+    """Pay out a whole pot and close the game — one transaction.
+
+    Requires sum(payments) + house_amount == pot exactly (THE EXACT-SUM
+    SETTLEMENT RULE). Each payee is credited like a casino win (wallet created
+    if missing, trimmed to headroom, total_won/net_won bumped by what landed);
+    coins past a payee's ceiling are routed by _settle_overflow as printer-
+    style money (they left the pot and exist nowhere else) and logged as a
+    ceiling strike. house_amount lands in the house's on-hand coins (which
+    saturate at MAX_COINS — the one documented place coins can vanish). No
+    prestige multiplier, no pot skim: this is player money. Then the pot, every
+    stake row for pot_key and the state row are deleted.
+
+    Returns {"ok": True, "credited": {uid: coins_landed}, "house": house_amount}
+    or {"ok": False, "error": "invalid_amount" | "stale" | "no_pot" |
+    "mismatch" | "db"} with nothing moved."""
+    _escrow_check_ns(ns)
+    _escrow_check_version(expect_version)
+    house_id = get_house_id()
+    owed: dict[int, int] = {}
+    for uid, amt in payments:
+        if _to_int(amt) != clamp_amount(amt) or uid == house_id or uid == 0:
+            return {"ok": False, "error": "invalid_amount"}
+        owed[uid] = owed.get(uid, 0) + clamp_amount(amt)
+    if _to_int(house_amount) != clamp_amount(house_amount):
+        return {"ok": False, "error": "invalid_amount"}
+    house_amount = clamp_amount(house_amount)
+    try:
+        with _tx("escrow_settle") as conn:
+            _escrow_cas(conn, guild_id, ns, key, expect_version)
+            pot = _escrow_pot(conn, guild_id, pot_key)
+            if pot is None:
+                raise _Abort({"ok": False, "error": "no_pot"})
+            if sum(owed.values()) + house_amount != pot:
+                raise _Abort({"ok": False, "error": "mismatch", "pot": pot})
+            credited: dict[int, int] = {}
+            for uid, amt in owed.items():
+                if amt <= 0:
+                    credited[uid] = 0
+                    continue
+                conn.execute(
+                    "INSERT OR IGNORE INTO wallets (guild_id, user_id, coins) VALUES (?, ?, ?)",
+                    (guild_id, uid, STARTING_COINS),
+                )
+                row = conn.execute(
+                    "SELECT coins FROM wallets WHERE guild_id = ? AND user_id = ?",
+                    (guild_id, uid),
+                ).fetchone()
+                landed = min(amt, headroom(row[0] if row else 0))
+                if landed > 0:
+                    conn.execute(
+                        f"UPDATE wallets SET {_ADD_COINS}, {_ADD_TOTAL_WON}, {_ADD_NET_WON} "
+                        "WHERE guild_id = ? AND user_id = ?",
+                        (landed, landed, landed, guild_id, uid),
+                    )
+                if landed < amt:
+                    dispersed = _settle_overflow(conn, guild_id, uid, amt - landed,
+                                                 from_house=False)
+                    _record_ceiling_event(conn, guild_id, uid, amt, landed, "escrow",
+                                          dispersed)
+                credited[uid] = landed
+            if house_amount > 0:
+                _ensure_house_wallet(conn, guild_id)
+                conn.execute(
+                    f"UPDATE wallets SET {_ADD_COINS} WHERE guild_id = ? AND user_id = ?",
+                    (house_amount, guild_id, house_id),
+                )
+            conn.execute(
+                "DELETE FROM cog_kv WHERE guild_id=? AND user_id=0 AND namespace=? AND key=?",
+                (guild_id, ESCROW_NS, pot_key),
+            )
+            conn.execute(
+                "DELETE FROM cog_kv WHERE guild_id=? AND namespace=? AND key=?",
+                (guild_id, ESCROW_STAKE_NS, pot_key),
+            )
+            conn.execute(
+                "DELETE FROM cog_kv WHERE guild_id=? AND user_id=0 AND namespace=? AND key=?",
+                (guild_id, ns, key),
+            )
+        return {"ok": True, "credited": credited, "house": house_amount}
+    except _Abort as a:
+        return a.result
+    except sqlite3.Error:
+        return {"ok": False, "error": "db"}
+
+
+def escrow_balance(guild_id: int, pot_key: str) -> int:
+    """Coins currently held in one pot (0 if there is none)."""
+    try:
+        with _connect() as conn:
+            return _escrow_pot(conn, guild_id, pot_key) or 0
+    except sqlite3.Error as e:
+        logger.error(f"Database error in escrow_balance: {e}")
+        return 0
+
+
+def escrow_stake_total(guild_id: int, user_id: int) -> int:
+    """Sum of one player's live stakes across every pot in the guild."""
+    try:
+        with _connect() as conn:
+            return _sum_money(
+                conn,
+                "SELECT value FROM cog_kv WHERE guild_id=? AND user_id=? AND namespace=?",
+                (guild_id, user_id, ESCROW_STAKE_NS))
+    except sqlite3.Error as e:
+        logger.error(f"Database error in escrow_stake_total: {e}")
+        return 0
+
+
 # --- House profit sharing ---------------------------------------------------
 # The Tier 7 splurge "Buy Into the House" (splurges.py) is the one purchase in
 # the catalog that isn't cosmetic. A buyer becomes a SHAREHOLDER:
@@ -3169,11 +3554,13 @@ def settle_house_dividends(guild_id: int) -> dict:
 
 
 def get_wealth(guild_id: int, user_id: int) -> int:
-    """Wallet + bank total for one player (applies accrued bank interest as a
-    side effect). The basis for wealth-scaled punishments — heist bail and
-    fines — so parking everything in the bank doesn't shrink a 25%-of-what-
-    you-have penalty down to 25% of an empty wallet."""
-    return get_coins(guild_id, user_id) + bank_balance(guild_id, user_id)
+    """Wallet + bank + live escrow stakes for one player (applies accrued bank
+    interest as a side effect). The basis for wealth-scaled punishments — heist
+    bail and fines — so parking everything in the bank (or a pot) doesn't
+    shrink a 25%-of-what-you-have penalty down to 25% of an empty wallet. The
+    escrowed part counts toward the basis but is never itself seizable."""
+    return (get_coins(guild_id, user_id) + bank_balance(guild_id, user_id)
+            + escrow_stake_total(guild_id, user_id))
 
 
 def fine_user_wealth(guild_id: int, user_id: int, amount: int) -> int:
@@ -3479,9 +3866,9 @@ def get_all_net_winnings(guild_id: int) -> list:
 
 def get_total_economy(guild_id: int) -> int:
     """Sum of all coins across the guild — every player wallet, the house on-hand,
-    the house safe-harbor reserve, AND every player bank account. Reserve and
-    banked coins are real money even though they aren't heistable, so they count
-    toward total circulation."""
+    the house safe-harbor reserve, every player bank account AND every escrow
+    pot. Reserve, banked and escrowed coins are real money even though they
+    aren't heistable, so they count toward total circulation."""
     try:
         with _connect() as conn:
             wallets_total = _sum_money(
@@ -3495,9 +3882,13 @@ def get_total_economy(guild_id: int) -> int:
                 conn,
                 "SELECT value FROM cog_kv WHERE guild_id = ? AND namespace = ? AND key = ?",
                 (guild_id, _BANK_NS, _BANK_KEY))
+            escrow_total = _sum_money(
+                conn,
+                "SELECT value FROM cog_kv WHERE guild_id = ? AND user_id = 0 AND namespace = ?",
+                (guild_id, ESCROW_NS))
             # Summed in Python: the guild-wide total legitimately exceeds any
             # single wallet's ceiling, and must not be clamped to it.
-            return wallets_total + int(reserve_total) + bank_total
+            return wallets_total + int(reserve_total) + bank_total + escrow_total
     except sqlite3.Error as e:
         logger.error(f"Database error reading total economy: {e}")
         return 0
