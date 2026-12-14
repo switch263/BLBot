@@ -35,7 +35,7 @@ import string
 
 import discord
 
-from economy import (casino_ban_message, check_bet, get_coins, jail_message,
+from economy import (POT_WIN_SKIM_PCT, casino_ban_message, check_bet, get_coins, jail_message,
                      prestige_surcharge, prestige_win_mult, refund_from_house,
                      transfer_to_house)
 from amount import parse_amount, amount_error, scale  # noqa: F401  (scale re-exported for cogs)
@@ -64,6 +64,21 @@ def charge_fee(guild_id: int, user_id: int, amount: int, label: str) -> str | No
     have = res.get("have", get_coins(guild_id, user_id))
     return (f"💸 {broke_taunt()}\n"
             f"-# {label} costs {format_coins(amount)} coins. You have {format_coins(have)}.")
+
+
+def short_payout_note(guild_id: int, user_id: int, requested: int, paid: int) -> str:
+    """The "(house was short — owed X)" note, only when the house really was.
+
+    `casino_payout(requested)` never pays exactly `requested` on a healthy
+    house: it scales by the prestige multiplier, then withholds
+    POT_WIN_SKIM_PCT for the pot. Comparing `paid < requested` therefore
+    cries "short" on nearly every win. This compares against what a solvent
+    house would have paid instead. Empty string when nothing is owed."""
+    expected = requested * prestige_win_mult(guild_id, user_id)
+    expected -= expected * POT_WIN_SKIM_PCT // 100
+    if paid >= expected:
+        return ""
+    return f" *(house was short — owed {format_coins(expected)})*"
 
 
 def fee_trailer(amount: int) -> str:

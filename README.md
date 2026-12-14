@@ -15,6 +15,9 @@ Shared coin wallet across all games. Start with 100 coins. The bot itself is the
 | `!blackjack <bet>` | Multi-player blackjack with 60s buy-in lobby |
 | `!highlow <bet>` | Predict next card higher/lower; streak builds multiplier |
 | `!psychic <bet>` | Madame Brenda seals a guess, you press ⬅️/➡️ — 15 rounds vs a predictor that learns *your* habits. `!tells` shows what she knows |
+| `!prophecy <bet>` | Doomsday Prophet — the next 12 nights are sealed by hash; build your own prophecy from up to 4 clauses and get paid on its exact odds (up to ~3,891×) |
+| `!timemachine <bet>` | Florida Man's Time Machine — see your whole 6-event timeline, then rewind twice; everything after the rewind point re-rolls (up to 15,625×) |
+| `!interrogate <bet>` | The Interrogation — Greasy Dale makes 3 statements about his trunk, one is a lie. Catch it to climb a 10-rung ladder; cash out only between rounds |
 | `!vault <bet>` | Mastermind-style 4-digit safecrack, 6 attempts |
 | `!bet <red/black/even/odd/N> <amount>` | Casino roulette (hit green = claim the pot) |
 | `!pot` | Show the current house pot |
