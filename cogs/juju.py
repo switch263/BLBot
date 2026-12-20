@@ -3,8 +3,15 @@ games (gridgame.GridView) but on /loot's schedule instead of a bet.
 
 15 of the 16 tiles are loot: each one you flip adds an ESCALATING chunk to a
 running bank (early tiles pay little, later ones pay a lot), and clearing all
-15 pays the full 5,000,000,000 cap. One tile is bad juju 💀 — flip it and the
-round's accrued bank is gone. Cash Out banks what you've dug any time.
+15 pays the full cap. One tile is bad juju 💀 — flip it and the round's
+accrued bank is gone. Cash Out banks what you've dug any time.
+
+The cap scales with the server's economy: DIG_MEDIAN_PCT of the MEDIAN
+player's wealth (wallet + bank, house excluded), never below DIG_CAP_FLOOR. A
+fixed cap goes stale as balances inflate; this one keeps the dig worth doing.
+Median, not total or mean: one whale would otherwise set the cap for everyone
+and make the dig the small players' main income. It is read once when a dig
+starts, so tile values can't shift mid-dig.
 
 No stake: winnings are minted straight to the wallet (like /loot), not paid
 from the house pot. Available once per am/pm slot on the SAME 00:00/12:00
@@ -18,7 +25,7 @@ import random
 import logging
 
 import economy
-from economy import add_coins, record_game, get_coins
+from economy import add_coins, record_game, get_coins, scale
 from amount import format_compact
 from game_common import STAKE_TIMEOUT, button_label, format_coins
 from gridgame import GridView
@@ -31,26 +38,56 @@ GRID_COLS = 4
 GRID_SIZE = GRID_ROWS * GRID_COLS  # 16
 NUM_JUJU = 1                        # the one cursed tile
 NUM_LOOT = GRID_SIZE - NUM_JUJU     # 15 payout tiles
-DIG_CAP = 5_000_000_000            # clearing all 15 pays exactly this
+DIG_CAP_FLOOR = 5_000_000_000      # a full clear never pays less than this
+# A full clear pays this share of the median player's wealth. The dig is a
+# mint, so this is an inflation knob: perfect play (dig 12, cash out) banks
+# ~13% of the cap on average (a test pins it), so a median player digging both
+# shifts grows about 2 x 0.13 x this per day from the dig alone — ~2.6%/day at
+# 10%. Raise it with that multiplication in mind.
+DIG_MEDIAN_PCT = 0.10
 
 KV_NAMESPACE = "juju"
 
 
-def _build_cumulative() -> list[int]:
+def dig_cap(median_wealth: int) -> int:
+    """The full-clear payout for a server whose median player holds `median_wealth`."""
+    return min(max(DIG_CAP_FLOOR, scale(median_wealth, DIG_MEDIAN_PCT)), economy.MAX_COINS)
+
+
+def median_wealth(wealths: list[int]) -> int:
+    """Integer median (the two middle values average with //); 0 when empty.
+    Not statistics.median — that goes through a float on an even count."""
+    ranked = sorted(wealths)
+    if not ranked:
+        return 0
+    mid = len(ranked) // 2
+    return ranked[mid] if len(ranked) % 2 else (ranked[mid - 1] + ranked[mid]) // 2
+
+
+def median_player_wealth(guild_id: int) -> int:
+    """Median wallet + bank across the guild's players, house excluded.
+
+    A wallet nobody has ever used is skipped: looking a member up creates one
+    at STARTING_COINS, and a server full of those would pin the median at 100.
+    Untouched means still exactly the starting balance with nothing ever won —
+    a player who lost it all is broke, not absent, and still counts."""
+    rows = economy.get_wealth_leaderboard(guild_id, limit=10**9)
+    return median_wealth([wealth for _uid, wealth, _coins, _banked, total_won, _lost in rows
+                          if not (wealth == economy.STARTING_COINS and total_won == 0)])
+
+
+def build_cumulative(cap: int) -> list[int]:
     """Cumulative payout after flipping n safe tiles (index 0..15). Increments
-    escalate as n^2, and flipping all 15 totals exactly DIG_CAP."""
+    escalate as n^2, and flipping all 15 totals exactly `cap`. Integer math
+    only — the cap can be hundreds of digits long."""
     total_w = sum(n * n for n in range(1, NUM_LOOT + 1))
     cum = [0]
     acc = 0
     for n in range(1, NUM_LOOT + 1):
         acc += n * n
-        cum.append(DIG_CAP * acc // total_w)
-    cum[NUM_LOOT] = DIG_CAP  # force the full-clear to the exact cap
+        cum.append(cap * acc // total_w)
+    cum[NUM_LOOT] = cap  # force the full-clear to the exact cap
     return cum
-
-
-# PAYOUT_CUMULATIVE[n] = coins banked after flipping n safe tiles.
-PAYOUT_CUMULATIVE = _build_cumulative()
 
 
 def _slot_key() -> str:
@@ -84,12 +121,14 @@ CASHOUT_FLAVOR = [
 class DigView(GridView):
     HIDDEN_LABEL = "🟫"
 
-    def __init__(self, cog, guild_id: int, user_id: int, user_name: str):
+    def __init__(self, cog, guild_id: int, user_id: int, user_name: str, cap: int):
         super().__init__(user_id, rows=GRID_ROWS, cols=GRID_COLS, timeout=STAKE_TIMEOUT,
                          not_yours="Dig your own hole.")
         self.cog = cog
         self.guild_id = guild_id
         self.user_name = user_name
+        self.cap = cap
+        self.payouts = build_cumulative(cap)  # [n] = banked after n safe tiles
         self.juju = random.randrange(GRID_SIZE)
         self.revealed: set[int] = set()
         self.safe = 0
@@ -98,7 +137,7 @@ class DigView(GridView):
 
     @property
     def bank(self) -> int:
-        return PAYOUT_CUMULATIVE[self.safe]
+        return self.payouts[self.safe]
 
     # ---- GridView hooks ---------------------------------------------------
     def tile_face(self, idx: int):
@@ -131,7 +170,7 @@ class DigView(GridView):
             # Cleared the whole board — the full cap, auto-banked.
             await self._bank(interaction,
                              f"🏆 **CLEARED THE DIG!** Every tile was loot — you haul the "
-                             f"full **{format_coins(DIG_CAP)}** coins out of the ground.")
+                             f"full **{format_coins(self.cap)}** coins out of the ground.")
             return
 
         self._refresh_cashout()
@@ -197,7 +236,8 @@ class LootDig(commands.Cog):
     def _render(self, v: DigView, footer: str | None = None) -> str:
         lines = [
             f"⛏️ **{v.user_name}'s Loot Dig** — free, twice a day",
-            f"**{NUM_LOOT}** tiles are loot (escalating, up to **{format_coins(DIG_CAP)}** for a full clear); "
+            f"**{NUM_LOOT}** tiles are loot (escalating, up to **{format_coins(v.cap)}** for a full clear — "
+            f"it tracks what the typical player here holds); "
             f"**{NUM_JUJU}** is 💀 bad juju that buries everything you've dug.",
             f"Tiles dug: **{v.safe}** | Banked so far: **{format_coins(v.bank)}**",
         ]
@@ -227,7 +267,8 @@ class LootDig(commands.Cog):
         if refusal:
             await reply(refusal)
             return
-        view = DigView(self, guild.id, user.id, user.display_name)
+        view = DigView(self, guild.id, user.id, user.display_name,
+                       dig_cap(median_player_wealth(guild.id)))
         view.message = await reply(self._render(view), view=view)
         # A dig actually started — spend this shift's slot (after the send, so a
         # failed message doesn't silently burn it).
