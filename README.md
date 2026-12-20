@@ -146,8 +146,11 @@ git clone https://github.com/switch263/BLBot.git
 cd BLBot
 cp .env.example .env
 # Edit .env with your DISCORD_TOKEN
-docker compose up -d
+COMMIT_SHA=$(git rev-parse HEAD) docker compose up -d --build
 ```
+
+`COMMIT_SHA` is what `!version` reports. Leave it off and the bot still runs,
+but `!version` says "unknown".
 
 ### Environment Variables
 

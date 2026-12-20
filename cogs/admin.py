@@ -4,7 +4,7 @@ import logging
 import time
 import economy
 
-from config import ADMIN_CHANNEL_ID, BOOT_TIME
+from config import ADMIN_CHANNEL_ID, BOOT_TIME, BUILD_TIME, COMMIT_SHA, REPO_URL
 from amount import parse_amount, amount_error
 from game_common import parse_wallet_amount, format_coins
 
@@ -20,6 +20,21 @@ def format_uptime(seconds: float) -> str:
         if n:
             parts.append(f"{n} {name}{'' if n == 1 else 's'}")
     return ", ".join(parts) or "0 seconds"
+
+
+def format_version(sha: str, build_time: int | None, boot_time: float, now: float) -> str:
+    """The !version reply: short commit (linked when known), build age, uptime."""
+    if sha == "unknown":
+        commit = "**unknown** (image built without `COMMIT_SHA`)"
+    else:
+        # <...> stops Discord unfurling the commit page into an embed.
+        commit = f"**`{sha[:7]}`** (<{REPO_URL}/commit/{sha}>)"
+    lines = [f"🏷️ Running {commit}"]
+    if build_time is not None:
+        # Discord renders both in the reader's own timezone.
+        lines.append(f"📦 Built <t:{build_time}:F> (<t:{build_time}:R>)")
+    lines.append(f"⏱️ Up for {format_uptime(now - boot_time)}")
+    return "\n".join(lines)
 
 
 class Admin(commands.Cog):
@@ -72,6 +87,13 @@ class Admin(commands.Cog):
             return  # Silently ignore if not in admin channel
         await ctx.send(f"⏱️ Up for **{format_uptime(time.time() - BOOT_TIME)}** "
                        f"(since <t:{int(BOOT_TIME)}:F>).")
+
+    @commands.command(name="version", aliases=["ver"])
+    async def version(self, ctx):
+        """Which commit the bot is running. Works anywhere — the repo is public,
+        so the hash isn't a secret, and "is the fix deployed yet" is everyone's
+        question."""
+        await ctx.send(format_version(COMMIT_SHA, BUILD_TIME, BOOT_TIME, time.time()))
 
     @commands.command(name="resync", aliases=["sync", "synccommands"])
     async def resync(self, ctx):

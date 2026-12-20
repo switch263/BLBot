@@ -2,7 +2,12 @@ version: '3.8'
 
 services:
   blbot:
-    build: .
+    build:
+      context: .
+      args:
+        # Shown by !version. Deploy with:
+        #   COMMIT_SHA=$(git rev-parse HEAD) docker compose up -d --build
+        COMMIT_SHA: ${COMMIT_SHA:-unknown}
     container_name: blbot
     restart: unless-stopped
     environment:

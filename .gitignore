@@ -35,3 +35,4 @@ Thumbs.db
 
 # Generated lootdrop card samples (run cogs/lootdrop_card.py to refresh)
 samples/
+.build_time
