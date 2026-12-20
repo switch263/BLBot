@@ -37,6 +37,16 @@ State lives in cog_kv namespace "loanshark": per-user "loan" (JSON row) and
 "blacklist_until" (epoch). Borrowing is deliberately NOT jail-gated — Sal will
 absolutely front bail money to a guy in a cell. The memorial player is refused
 service and never enforced on.
+
+Sal also fronts bets: a casino bet bigger than the wallet puts the shortfall on
+this same tab (credit.py owns the loan row and the credit-line rules). Those
+tabs are flagged "margin" and settle themselves — `_margin_settle_loop` takes
+the whole tab out of the wallet as soon as the wallet covers it, so a player
+who wins a credit bet is squared up without lifting a finger, and only a loser
+stays in debt. MAX_LOAN caps a loan taken by hand; a fronted bet is capped by
+the credit line instead, so a tab can be far larger than MAX_LOAN and every
+formula here must be safe on a number hundreds of digits long (scale(), never
+a float multiply).
 """
 import discord
 from discord.ext import commands, tasks
@@ -45,6 +55,7 @@ import json
 import logging
 import math
 import time
+from fractions import Fraction
 
 import random
 
@@ -56,16 +67,16 @@ from economy import (
 )
 from amount import parse_amount, amount_error
 from game_common import format_coins, fill
+import credit
+from credit import NAMESPACE, VIG_PCT, TERM_SECONDS, owed_for
 
 logger = logging.getLogger(__name__)
 
-NAMESPACE = "loanshark"
 SCAN_INTERVAL_MINUTES = 5
+MARGIN_SETTLE_SECONDS = 30        # how often a covered credit-bet tab is collected
 
 MIN_LOAN = 1_000
 MAX_LOAN = 250_000
-VIG_PCT = 0.30                    # borrow 100k, owe 130k
-TERM_SECONDS = 48 * 3600          # pay within 2 days
 JUICE_PCT = 0.10                  # +10% of the outstanding debt per stage missed
 MAX_OWED_MULT = 3.0               # debt hard-capped at 3x principal
 STAGE_GAP_SECONDS = 12 * 3600     # one escalation stage per 12h overdue
@@ -157,9 +168,12 @@ def stage_for(now: float, due_ts: float) -> int:
 
 def apply_juice(owed: int, principal: int, stages: int) -> int:
     """Compound JUICE_PCT per stage crossed, capped at MAX_OWED_MULT x principal."""
-    cap = int(principal * MAX_OWED_MULT)
+    cap = scale(principal, MAX_OWED_MULT)
+    growth = 1 + Fraction(str(JUICE_PCT))
     for _ in range(max(0, stages)):
-        owed = math.ceil(owed * (1 + JUICE_PCT))
+        if owed >= cap:
+            break
+        owed = math.ceil(owed * growth)   # exact: Fraction, not a float
     return min(owed, cap)
 
 
@@ -170,10 +184,14 @@ class LoanShark(commands.Cog):
     async def cog_load(self):
         if not self._collection_loop.is_running():
             self._collection_loop.start()
+        if not self._margin_settle_loop.is_running():
+            self._margin_settle_loop.start()
 
     async def cog_unload(self):
         if self._collection_loop.is_running():
             self._collection_loop.cancel()
+        if self._margin_settle_loop.is_running():
+            self._margin_settle_loop.cancel()
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -181,22 +199,15 @@ class LoanShark(commands.Cog):
 
     # ---- state ------------------------------------------------------------
 
+    # The loan row lives in credit.py — the casino prelude writes it too.
     def _get_loan(self, guild_id: int, user_id: int) -> dict | None:
-        raw = kv_get(guild_id, user_id, NAMESPACE, "loan")
-        if raw is None:
-            return None
-        try:
-            return json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
-            logger.warning(f"loanshark: dropping malformed loan row for user {user_id}")
-            kv_delete(guild_id, user_id, NAMESPACE, "loan")
-            return None
+        return credit.get_loan(guild_id, user_id)
 
     def _save_loan(self, guild_id: int, user_id: int, loan: dict):
-        kv_set(guild_id, user_id, NAMESPACE, "loan", json.dumps(loan))
+        credit.save_loan(guild_id, user_id, loan)
 
     def _blacklist_until(self, guild_id: int, user_id: int) -> int:
-        return int(kv_get(guild_id, user_id, NAMESPACE, "blacklist_until", 0) or 0)
+        return credit.blacklist_until(guild_id, user_id)
 
     # ---- borrow -----------------------------------------------------------
 
@@ -226,7 +237,7 @@ class LoanShark(commands.Cog):
         if principal <= 0:
             await reply("🦈 Sal turns his pockets out. Even the house is dry right now. Come back later.")
             return
-        owed = int(principal * (1 + VIG_PCT))
+        owed = owed_for(principal)
         due = int(now + TERM_SECONDS)
         self._save_loan(guild.id, user.id, {
             "principal": principal,
@@ -310,14 +321,14 @@ class LoanShark(commands.Cog):
         principal = int(loan["principal"])
         pct = random.uniform(cut_min, cut_max)
         if pct > 0:
-            cut = max(1, int(owed * pct))
+            cut = max(1, scale(owed, pct))
             loan["owed"] = owed - cut
             self._save_loan(guild.id, user.id, loan)
             await reply(f"🦈💼 {fill(flavor, cut=cut)}\nStill on the book: **{format_coins(loan['owed'])}**, "
                         f"due <t:{int(loan['due_ts'])}:R>.")
         elif pct < 0:
-            added = int(owed * -pct)
-            loan["owed"] = min(owed + added, int(principal * MAX_OWED_MULT))
+            added = scale(owed, -pct)
+            loan["owed"] = min(owed + added, scale(principal, MAX_OWED_MULT))
             self._save_loan(guild.id, user.id, loan)
             await reply(f"🦈💼 {fill(flavor, cut=added)}\nThe book now says **{format_coins(loan['owed'])}**.")
         elif jail_seconds > 0:
@@ -355,6 +366,8 @@ class LoanShark(commands.Cog):
             f"owe **{format_coins(int(loan['owed']))}**, due <t:{due}:f> (<t:{due}:R>).{overdue}\n{mood}\n"
             f"-# Pay with `!loan repay <amount>`, or work it off — `!loan job` (one every "
             f"{JOB_COOLDOWN_SECONDS // 3600}h)."
+            + ("\n-# This tab came from betting on credit: Sal takes it out of your wallet "
+               "by himself the moment you can cover all of it." if loan.get("margin") else "")
         )
 
     # ---- commands: everything under !loan / /loan --------------------------
@@ -579,6 +592,33 @@ class LoanShark(commands.Cog):
 
     @_collection_loop.before_loop
     async def before_collection_loop(self):
+        await self.bot.wait_until_ready()
+
+    @tasks.loop(seconds=MARGIN_SETTLE_SECONDS)
+    async def _margin_settle_loop(self):
+        """Collect every credit-bet tab its owner can now cover in full."""
+        for guild in list(self.bot.guilds):
+            try:
+                rows = economy.kv_all_in_namespace(guild.id, NAMESPACE)
+            except Exception:
+                logger.exception(f"loanshark: margin scan failed for guild {guild.id}")
+                continue
+            for user_id, keys in rows.items():
+                if user_id == 0 or "loan" not in keys:
+                    continue
+                try:
+                    loan = json.loads(keys["loan"])
+                    paid = credit.settle_if_flush(guild.id, user_id, loan)
+                except Exception:
+                    logger.exception(f"loanshark: margin settle failed guild={guild.id} user={user_id}")
+                    continue
+                if paid > 0:
+                    await self._announce(guild, int(loan.get("channel_id", 0) or 0), user_id,
+                        f"🦈 <@{user_id}> — Sal's guy at the cashier's cage took the "
+                        f"**{format_coins(paid)}** you owed straight out of your winnings. Tab's square.")
+
+    @_margin_settle_loop.before_loop
+    async def before_margin_settle_loop(self):
         await self.bot.wait_until_ready()
 
 

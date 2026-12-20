@@ -35,6 +35,8 @@ import string
 
 import discord
 
+import credit
+
 from economy import (POT_WIN_SKIM_PCT, casino_ban_message, check_bet, get_coins, jail_message,
                      prestige_surcharge, prestige_win_mult, refund_from_house,
                      transfer_to_house)
@@ -167,7 +169,7 @@ def fill(template: str, /, *args, **kwargs) -> str:
     return _COIN_FORMATTER.format(template, *args, **kwargs)
 
 
-def parse_wallet_amount(text, guild_id: int, user_id: int) -> int | None:
+def parse_wallet_amount(text, guild_id: int, user_id: int, max_pct: int = 100) -> int | None:
     """parse_amount against a player's WALLET, so `all`, `half` and `50%`
     work. The one way any command that takes coins should read its amount —
     every coin input accepts the contextual forms, not just the prelude games.
@@ -176,7 +178,7 @@ def parse_wallet_amount(text, guild_id: int, user_id: int) -> int | None:
     `amount_error(text, contextual=True)` so the help text advertises them."""
     amt = parse_amount(text)
     if amt is None:
-        amt = parse_amount(text, available=get_coins(guild_id, user_id))
+        amt = parse_amount(text, available=get_coins(guild_id, user_id), max_pct=max_pct)
     return amt
 
 
@@ -211,6 +213,13 @@ async def casino_prelude(
     `gate(guild_id, user_id)` if given -> parse bet (numbers, 10k/1.5m, and
     all/half/% against the wallet) -> positive check ->
     (optionally) collect the stake into the house with broke handling.
+
+    A collected bet may exceed the wallet: the shortfall goes on Big Sal's tab
+    (credit.place_bet), up to the player's credit line, and `200%` means twice
+    the wallet. The game sees the full stake in `start.bet` and needs no
+    change; the borrower is told what they owe in a message right after the
+    game's first reply. `collect=False` games (lobbies, PvP) stay cash-only —
+    one player's unpaid debt must never fund another player's winnings.
     """
     is_slash = isinstance(ctx_or_interaction, discord.Interaction)
     guild = ctx_or_interaction.guild
@@ -258,7 +267,8 @@ async def casino_prelude(
     if bet is None:
         return GameStart(guild, user, None, reply, is_slash)
 
-    amt = parse_wallet_amount(bet, guild.id, user.id)
+    amt = parse_wallet_amount(bet, guild.id, user.id,
+                              max_pct=credit.MAX_BET_PCT if collect else 100)
     if amt is None:
         await err(amount_error(bet, contextual=True))
         return None
@@ -273,10 +283,21 @@ async def casino_prelude(
         return None
 
     if collect:
-        res = transfer_to_house(guild.id, user.id, bet)
+        channel = getattr(ctx_or_interaction, "channel", None)
+        res = credit.place_bet(guild.id, user.id, bet,
+                               channel_id=getattr(channel, "id", 0) or 0)
         if not res.get("ok"):
             if res.get("error") == "broke":
-                await err(f"Too broke. Balance: **{format_coins(res.get('have', 0))}**")
+                await err(f"Too broke. Balance: **{format_coins(res.get('have', 0))}**"
+                          + _CREDIT_REFUSALS.get(res.get("credit"), ""))
+            elif res.get("error") == "over_line":
+                await err(f"🦈 That's more than Sal will front you. Balance: "
+                          f"**{format_coins(res['have'])}**, credit: "
+                          f"**{format_coins(res['line'])}** — the most you can bet is "
+                          f"**{format_coins(res['max_bet'])}**.")
+            elif res.get("error") == "house_dry":
+                await err(f"🦈 Sal turns his pockets out — the house can't front that right now. "
+                          f"Balance: **{format_coins(res.get('have', 0))}**")
             elif res.get("error") == "shareholder":
                 # Backstop — the gate above should already have caught this.
                 await err(casino_ban_message(guild.id, user.id)
@@ -284,8 +305,43 @@ async def casino_prelude(
             else:
                 await err("Bet failed. Try again.")
             return None
+        if res.get("margin"):
+            reply = _reply_then_notice(reply, credit_notice(res["margin"]))
 
     return GameStart(guild, user, bet, reply, is_slash)
+
+
+_CREDIT_REFUSALS = {
+    "blacklisted": "\n-# 🦈 And Sal isn't lending to you right now.",
+    "overdue": "\n-# 🦈 And Sal isn't fronting another coin until you square your overdue tab (`!loan`).",
+}
+
+
+def credit_notice(margin: dict) -> str:
+    """What a player is told after betting on credit."""
+    return (f"🦈 Sal fronted **{format_coins(margin['borrowed'])}** of that bet. You owe him "
+            f"**{format_coins(margin['owed'])}** by <t:{int(margin['due_ts'])}:R> — he takes it out "
+            f"of your wallet the moment you can cover it. Check the tab with `!loan`.")
+
+
+def _reply_then_notice(reply, notice: str):
+    """Wrap a prelude `reply` so the credit notice follows the game's FIRST
+    message as a message of its own. Separate on purpose: most games edit their
+    first message in place, which would wipe a notice appended to it."""
+    sent = False
+
+    async def wrapped(content=None, **kwargs):
+        nonlocal sent
+        msg = await reply(content, **kwargs)
+        if not sent:
+            sent = True
+            try:
+                await reply(notice)
+            except discord.HTTPException:
+                pass
+        return msg
+
+    return wrapped
 
 
 # ---- abandoned stakes --------------------------------------------------------

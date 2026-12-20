@@ -35,7 +35,9 @@ def test_juice_compounds_per_stage():
     import math
     owed = 130_000
     once = apply_juice(owed, 100_000, 1)
-    assert once == math.ceil(owed * (1 + JUICE_PCT))
+    # Exact, not float: 130,000 x 1.1 is 143,000 on the nose.
+    from fractions import Fraction
+    assert once == math.ceil(owed * (1 + Fraction(str(JUICE_PCT)))) == 143_000
     assert apply_juice(owed, 100_000, 2) > once
 
 
@@ -139,3 +141,12 @@ def test_stage_one_is_words_only():
     """Stage 1 is the phone call — no seizure runs, and the multiplier says so."""
     assert STAGE_CUT_MULT[1] == 0.0
     assert collection_demand(OWED, 10**9, 1) == OWED
+
+
+def test_juice_is_exact_far_past_float_range():
+    """A fronted bet can put hundreds of digits on the tab."""
+    principal = 10**400
+    owed = principal + 3 * 10**399
+    once = apply_juice(owed, principal, 1)
+    assert once == 143 * 10**398
+    assert apply_juice(owed, principal, 100) == 3 * principal

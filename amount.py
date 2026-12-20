@@ -80,7 +80,7 @@ AMOUNT_HELP = "Try a number like `500`, `100,000`, `2k`, `1.5m`, `1b`, `2.5q`, o
 CONTEXT_HELP = AMOUNT_HELP[:-1] + " — or `all`, `half`, or `50%`."
 
 
-def parse_amount(text, available: int | None = None) -> int | None:
+def parse_amount(text, available: int | None = None, max_pct: int = 100) -> int | None:
     """Parse a human-typed coin amount into a non-negative int, or None if it
     isn't a valid amount. Accepts thousands separators (`,` `_` space), the
     suffixes k/m/b/t/q(a)/qi/sx/sp/oc/no/dc (case-insensitive) and scientific
@@ -120,7 +120,9 @@ def parse_amount(text, available: int | None = None) -> int | None:
                 pct = Decimal(pm.group(1))
             except (InvalidOperation, ValueError):
                 return None
-            if not 0 <= pct <= 100:
+            # `max_pct` is 100 everywhere except a bet that may go on credit
+            # (see credit.py), where `200%` means twice the wallet.
+            if not 0 <= pct <= max_pct:
                 return None
             # Decimal, not float: 50% of a 40-digit balance must be exact.
             return int(_CTX.divide(_CTX.multiply(Decimal(available), pct), Decimal(100)))

@@ -68,6 +68,7 @@ Shared coin wallet across all games. Start with 100 coins. The bot itself is the
 | `!prestige` / `!legacy` | Wipe your fortune for a permanent winnings multiplier; lifetime leaderboard |
 | `!dividends` | House profit-sharing — who owns a piece of the house |
 | `!loan borrow/repay/job/tab` | Big Sal's loan business — the vig is not negotiable |
+| `!bet red 200%` (any solo house game) | Bet more than you have: Sal fronts the shortfall, up to 5x what you hold, at his 30% vig. A win repays him automatically; a loss leaves you in debt |
 | `!taxbill` / `!paytax` | Check and pay what you owe the casino |
 
 #### 🚔 Crime & Jail
