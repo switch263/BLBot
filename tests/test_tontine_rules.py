@@ -434,3 +434,31 @@ def test_no_warning_at_or_past_the_deadline():
     g = _running()
     assert t.warnings_due(g, T0 + t.PULSE_WINDOW) == []
     assert t.warnings_due(g, t.new_lobby(1, 3, A, t.MIN_BUY_IN, T0).created_at) == []
+
+
+def test_sweep_jitter_does_not_rewarn_or_stretch_the_clock():
+    """The live loop never ticks exactly SWEEP_INTERVAL apart. Those few
+    milliseconds must not be granted as downtime: they moved every deadline a
+    hair each sweep, so `warned_for != dl` held forever and the reminder
+    re-fired every minute."""
+    g = _running()
+    dl = t.deadline(g.players[A])
+    now, warned = T0, []
+    while now < dl - 120:
+        now += t.SWEEP_INTERVAL + 0.004
+        t.apply_grace(g, now, True)
+        warned += t.warnings_due(g, now)
+    assert sorted(warned) == [A, B, C]
+    assert t.deadline(g.players[A]) == dl
+
+
+def test_short_grace_inside_the_warning_window_does_not_rewarn():
+    g = _running()
+    dl = t.deadline(g.players[A])
+    assert t.warnings_due(g, dl - H) == [A, B, C]
+    for p in g.players.values():          # a ten-minute outage, forgiven
+        p.last_pulse += 600
+    assert t.warnings_due(g, dl - H + 660) == []
+    for p in g.players.values():          # a long one: the old reminder is stale
+        p.last_pulse += t.WARN_BEFORE
+    assert t.warnings_due(g, dl + 600) == [A, B, C]

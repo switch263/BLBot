@@ -65,6 +65,8 @@ PULSE_WINDOW = 24 * 3600
 LOBBY_SECONDS = 24 * 3600
 WARN_BEFORE = 2 * 3600
 SWEEP_INTERVAL = 60
+# A sweep has to be at least this late before the lateness counts as downtime.
+GRACE_MIN_GAP = SWEEP_INTERVAL
 RAKE_PCT = 3
 MIN_BUY_IN = 10_000
 MAX_ACTIVE_PER_USER = 3
@@ -297,6 +299,10 @@ def apply_grace(game: Game, now, connected: bool) -> float:
         game.last_sweep = now
         return 0
     gap = max(0, now - game.last_sweep - SWEEP_INTERVAL)
+    if gap < GRACE_MIN_GAP:
+        # Loop jitter, not downtime. Granting it nudged every deadline by a
+        # few milliseconds a sweep, which re-fired the pulse reminder forever.
+        gap = 0
     if gap:
         for p in game.players.values():
             if p.alive:
@@ -383,7 +389,12 @@ def vote(game: Game, uid, yes: bool, now) -> list[Event]:
 
 def warnings_due(game: Game, now) -> list[int]:
     """Living uids within WARN_BEFORE of their deadline who haven't been
-    warned about this deadline yet. Marks them warned."""
+    warned about this deadline yet. Marks them warned.
+
+    "This deadline" is not float equality: downtime grace slides a deadline
+    forward, and a slide shorter than the warning window is still the deadline
+    the player was already pinged about. A pulse moves it by far more than
+    WARN_BEFORE, so the next one always warns again."""
     if game.phase != "running" or is_over(game):
         return []
     out = []
@@ -391,7 +402,8 @@ def warnings_due(game: Game, now) -> list[int]:
         if not p.alive:
             continue
         dl = deadline(p)
-        if 0 < dl - now <= WARN_BEFORE and p.warned_for != dl:
+        already = p.warned_for is not None and abs(dl - p.warned_for) < WARN_BEFORE
+        if 0 < dl - now <= WARN_BEFORE and not already:
             p.warned_for = dl
             out.append(uid)
     return out
